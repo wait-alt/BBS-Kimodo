@@ -1,0 +1,60 @@
+# Local Star/BBS rig data. Generate from a locally licensed model archive.
+bridge/profiles/star_welded_thick.json
+bridge/profiles/archive_report.json
+
+# User models, inference weights, and prepared runtime environments
+runtime/
+.venv/
+.venv-*/
+venv/
+env/
+**/checkpoints/
+**/weights/
+**/models-native/
+*.safetensors
+*.gguf
+*.ckpt
+*.pth
+*.pt
+*.onnx
+
+# Generated motion, exports, jobs, logs, local user content
+bridge/jobs/
+bridge/editor_exports/
+bridge/logs/
+*.log
+*.bbs.json
+*.motion.json
+*.webm
+
+# Build outputs and local dependency caches
+**/.gradle/
+**/build/
+**/out/
+**/node_modules/
+studio/dist/
+studio/test-results/
+**/__pycache__/
+**/*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv-kimodo/
+.gradle-jdk17/
+
+# Local secrets/settings
+.env
+.env.*
+*.pem
+*.key
+local.properties
+gradle-local.properties
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.iml
