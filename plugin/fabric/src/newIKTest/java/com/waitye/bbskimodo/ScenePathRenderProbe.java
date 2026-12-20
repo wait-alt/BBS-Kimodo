@@ -18,6 +18,8 @@ public final class ScenePathRenderProbe {
         Object matrices = Class.forName(mapping.mapClassName("intermediary", "net.minecraft.class_4587")).getConstructor().newInstance();
         var context = (WorldRenderContext)Proxy.newProxyInstance(WorldRenderContext.class.getClassLoader(), new Class<?>[]{WorldRenderContext.class},
             (proxy, method, args) -> switch (method.getName()) { case "camera" -> camera; case "matrixStack" -> matrices; default -> null; });
+        // The legacy renderer is tested in isolation because the editor no longer registers it.
+        var tool = new ScenePathTool(panel.getController());
         var route = KimodoControls.path(panel);
         route.enabled = true; route.frame = new Matrix4f(); route.actor = panel.replayEditor.getReplay();
         route.points.add(new ScenePath.Point(0, 0, 0));
@@ -43,7 +45,7 @@ public final class ScenePathRenderProbe {
             for (int foreground = 0; foreground <= 1; foreground++) {
                 RenderSystem.depthMask(true); GL11.glClearDepth(foreground); GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
                 RenderSystem.disableDepthTest(); RenderSystem.enableCull(); RenderSystem.depthMask(false);
-                panel.getController().getChildren(ScenePathTool.class).get(0).renderTool(context);
+                tool.renderTool(context);
                 if (GL11.glIsEnabled(GL11.GL_DEPTH_TEST) || !GL11.glIsEnabled(GL11.GL_CULL_FACE) || GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK))
                     throw new AssertionError("Route did not restore incoming render state: depth=" + GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
                         + ", cull=" + GL11.glIsEnabled(GL11.GL_CULL_FACE) + ", write=" + GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK));

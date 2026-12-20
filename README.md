@@ -1,4 +1,4 @@
-# BBS Kimodo
+# BBS Kimodo 1.0.0 正式版
 
 面向 Minecraft 1.20.1、Fabric 和 BBS 2.7 的 Kimodo 动作生成与编辑扩展。仓库包含插件源码、Bridge、Studio 源码和 Kimodo 上游推理源码。项目采用 GPL-3.0-only。
 
@@ -43,7 +43,7 @@ cd plugin
 .\gradlew.bat :fabric:build -Pbbs_source="<BBS 2.7 源码目录>" --offline
 ```
 
-生成的 Fabric JAR 位于 `plugin/fabric/build/libs/`。Gradle 首次解析尚未缓存的构建依赖时，可移除 `--offline`。
+安装文件为 `plugin/fabric/build/libs/bbs-kimodo-fabric-1.0.0.jar`。Gradle 首次解析尚未缓存的构建依赖时，可移除 `--offline`。
 
 ## 准备 Python 推理环境
 

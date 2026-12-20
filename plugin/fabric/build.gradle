@@ -41,6 +41,8 @@ dependencies {
 
 processResources {
 	inputs.property "version", project.version
+	from(rootProject.file('LICENSE')) { into 'META-INF' }
+	from(rootProject.file('../licenses/Fabric-template-MIT.txt')) { into 'META-INF' }
 	from(rootProject.file('../bridge/profiles/soma77_fk_reference.json')) { into 'assets/bbs-kimodo' }
 	def starRigProfile = rootProject.file('../bridge/profiles/star_welded_thick.json')
 	if (!starRigProfile.isFile()) {

@@ -69,11 +69,10 @@ public final class NewIKProductionProbe implements ClientModInitializer {
         var copy = (ModelForm) FormUtils.copy(form);
         compat.verifyCopy(form,copy); check(compat.configuration(copy).equals(config), "actual FormUtils copy preserves config");
         UIFilmPanel panel = new UIFilmPanel((UIDashboard)null);
-        check(panel.getController().getChildren(ScenePathTool.class).size() == 1, "scene route tool registered exactly once");
-        var overlays = panel.preview.getChildren(ScenePathOverlay.class);
-        check(overlays.size() == 1, "native scene route overlay registered exactly once");
-        var owner = ScenePathOverlay.class.getDeclaredMethod("panel"); owner.setAccessible(true);
-        check(owner.invoke(overlays.get(0)) == panel, "preview dock ancestry resolves owning film panel");
+        check(panel.getController().getChildren(KimodoRootGizmoTool.class).size() == 1, "root gizmo registered exactly once");
+        check(panel.getController().getChildren(KimodoSkeletonTool.class).size() == 1, "skeleton tool registered exactly once");
+        check(panel.getController().getChildren(ScenePathTool.class).isEmpty()
+            && panel.preview.getChildren(ScenePathOverlay.class).isEmpty(), "retired scene route controls stay hidden");
         var route = KimodoControls.path(panel);
         check(!route.enabled && !route.headingEnabled && route.points.isEmpty(), "route starts disabled with natural facing");
         Field sessions = field(NewIKFilmSession.class,"SESSIONS");
@@ -186,8 +185,8 @@ public final class NewIKProductionProbe implements ClientModInitializer {
         for (double seconds : new double[]{.8, 0, 2}) {
             field(controlsSession.getClass(), "continuationTransition").setDouble(controlsSession, seconds);
             var restored = new KimodoControls(panel, () -> null);
-            var pad = field(KimodoControls.class, "continuationTransition").get(restored);
-            double actual = ((Number)pad.getClass().getMethod("getValue").invoke(pad)).doubleValue();
+            var restoredSession = field(KimodoControls.class, "session").get(restored);
+            double actual = field(restoredSession.getClass(), "continuationTransition").getDouble(restoredSession);
             check(Math.abs(actual - seconds) < 1e-9, "continuation duration survives controls rebuild");
         }
         ScenePathRenderProbe.run(panel);

@@ -401,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            health = {"service": "bbs-kimodo", "bridge_version": "0.7.8", "protocol": 1, "protocol_revision": 4,
+            health = {"service": "bbs-kimodo", "bridge_version": "1.0.0", "protocol": 1, "protocol_revision": 4,
                              "rig": load_profile()["id"],
                              "converter": CONVERTER, "coordinates": COORDINATES.copy(),
                              "retarget_mode": self.jobs.retarget_mode,
