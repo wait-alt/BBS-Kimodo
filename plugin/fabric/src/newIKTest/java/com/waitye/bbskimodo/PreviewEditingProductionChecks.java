@@ -100,6 +100,18 @@ final class PreviewEditingProductionChecks {
             check(p1.get(profile.root()).distance(p2.get(profile.root()))>1,"ghosts use timestamp placement");
             check(saved.equals(replay.toData()),"ghost sampling does not edit film");
             check(ambient.entities==oldEntities&&ambient.entity==oldEntity&&ambient.replay==oldReplay,"ghost context restored");
+            var audit = KimodoConstraints.capture(replay,timeline.strips().get(0),true,false);
+            check(audit.inputs().size()==3 && audit.report().contains("45.837°"),backend+" adopted motion angle");
+            check(KimodoConstraints.capture(replay,timeline.strips().get(0),false,false).inputs().isEmpty(),
+                "disabled constraints omit authored keys");
+            var cache = new KimodoGhostCache();
+            var window = cache.update(film.replays,replay,null,23,2,2,true,false,20,40);
+            check(window.size()==2 && window.get(0).tick()==23 && cache.points(23)!=null && cache.points(12)==null,
+                "constraint view starts at current authored pose and clips to range");
+            var raw = cache.points(23);
+            cache.update(film.replays,replay,null,23,2,2,true,true,20,40);
+            check(raw!=cache.points(23),"independent root toggle invalidates authored window");
+            check(saved.equals(replay.toData()),"reviewing constraints leaves film intact");
             checkGhostCache(film, replay, profile.root(), bone, backend);
             var other=film.replays.addReplay();other.form.set(mchorse.bbs_mod.forms.FormUtils.copy(form));
             var otherChannel=other.properties.getOrCreate(TrackId.bone("",bone));var original=new PoseTransform();

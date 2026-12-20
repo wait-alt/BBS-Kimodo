@@ -122,7 +122,13 @@ public final class NewIKProductionProbe implements ClientModInitializer {
         check(mergedPrompts.segments().size()==1 && mergedPrompts.json(10D).size()==1,
             "native selection beyond backend segment limit still produces a valid request");
         var configModule = mchorse.bbs_mod.BBSMod.getSettings().modules.get("kimodo");
-        check(configModule != null && configModule.categories.size() == 5, "independent native BBS settings registered");
+        check(configModule != null && configModule.categories.size() == 6, "independent native BBS settings registered");
+        check(configModule.get("performance","cache_mode") == KimodoSettings.cacheMode
+            && configModule.get("appearance","constraint_view") == KimodoSettings.constraintView,
+            "cache and constraint controls registered");
+        var cacheWidgets = mchorse.bbs_mod.settings.ui.UIValueMap.create(KimodoSettings.cacheMode,controls);
+        check(cacheWidgets.size()==4 && KimodoCacheSettings.options().get("mode").getAsString().equals("smart"),
+            "smart cache defaults and native cache widgets");
         check(configModule.get("support", "homepage") instanceof KimodoSupport.Homepage,
             "support homepage registered in native settings");
         var supportWidgets = mchorse.bbs_mod.settings.ui.UIValueMap.create(configModule.get("support", "homepage"), controls);

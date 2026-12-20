@@ -86,19 +86,21 @@ record KimodoNativeResult(List<Integer> indices, List<KimodoTimelineModel.Prompt
         float last = clip.frames().get(clip.frames().size() - 1).tick();
         if (!(last > 0)) throw new IllegalArgumentException("Native result has no duration");
         float span = end - start;
+        // A clip already on the strip grid must retain exact fractional lock boundaries.
+        double scale = (double)span / last;
         var frames = new TreeMap<Float, MotionClip.Frame>();
         for (var frame : clip.frames()) {
-            float tick = frame.tick() == last ? span : frame.tick() / last * span;
+            float tick = (float)(frame.tick() * scale);
             frames.put(tick, new MotionClip.Frame(tick, frame.bones(), frame.soma()));
         }
         if (clip.source().endsWith("-native-sequence-v2")) {
             return new MotionClip(clip.bind(), List.copyOf(frames.values()), clip.source(), clip.sourceHash(), null,
                 new MotionClip.EditRange(taskId, film, actor, start, end, sourceHash, "native-bbs", 2),
-                clip.fullBodyKeyTicks().stream().map(t -> t / last * span).toList());
+                clip.fullBodyKeyTicks().stream().map(t -> (float)(t * scale)).toList());
         }
         var retimed = new MotionClip(clip.bind(), List.copyOf(frames.values()), clip.source());
         var keys = new TreeSet<Float>(authoredTicks);
-        for (float tick : clip.fullBodyKeyTicks()) keys.add(tick / last * span);
+        for (float tick : clip.fullBodyKeyTicks()) keys.add((float)(tick * scale));
         // The old BBS full-body marker times also survive a coarse bake exactly.  When the
         // source snapshot is available, replace the interpolated model pose with the exact
         // authored BBS pose; otherwise retain the legacy generated sample for old sessions.

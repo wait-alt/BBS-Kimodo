@@ -136,34 +136,58 @@ public final class KimodoTimelineOverlay {
             /* A small marker row communicates the derived full-body keyframe times without adding
              * a fake track to the replay. */
             List<Double> markerTimes = mappedKeyTimes(replay);
+            var view = KimodoControls.constraintView(replay);
+            var rootTimes = rootKeyTimes(replay);
+            var poseExtras = view == null ? java.util.Set.<Float>of() : view.collisions(markerTimes);
+            var rootExtras = view == null ? java.util.Set.<Float>of() : view.collisions(rootTimes);
+            String hint = null;
             int markerY = area.y + 21;
             for (double tick : markerTimes) {
                 var moving=KimodoTimelineInteraction.movingMarker(replay,tick);
                 int x = toX.applyAsInt(moving==null ? tick : moving);
                 if (x >= area.x && x <= area.ex()) {
-                    context.batcher.box(x - 1, markerY, x + 2, markerY + MARKER_HEIGHT,
-                        Colors.setA(Colors.YELLOW, .95F));
+                    int color = view == null ? Colors.setA(Colors.YELLOW,.95F)
+                        : view.color(tick,false,poseExtras.contains((float)tick));
+                    context.batcher.box(x-1,markerY,x+2,markerY+MARKER_HEIGHT,color);
+                    if (view != null) {
+                        if (!view.frozen(tick).isEmpty())
+                            context.batcher.box(x-2,markerY+4,x+3,markerY+6,KimodoConstraints.FROZEN);
+                        if (Math.abs(context.mouseX-x)<=3 && Math.abs(context.mouseY-markerY-1)<=4)
+                            hint = KimodoConstraints.hint(replay,tick,false,color,view);
+                    }
                 }
             }
             /* The independent horizontal root channel belongs to the replay.  Keep its nodes visually distinct
              * from derived full-body markers so each root key remains independently discoverable
              * in the same BBS time coordinate system. */
-            for (double tick : rootKeyTimes(replay)) {
+            for (double tick : rootTimes) {
                 int x = toX.applyAsInt(tick);
                 if (x >= area.x && x <= area.ex()) {
-                    context.batcher.box(x - 2, area.y + 34, x + 3, area.y + 39, Colors.setA(Colors.ORANGE, .98F));
+                    int color = view == null ? Colors.setA(Colors.ORANGE,.98F)
+                        : view.color(tick,true,rootExtras.contains((float)tick));
+                    context.batcher.box(x - 2, area.y + 34, x + 3, area.y + 39, color);
+                    if (view != null && Math.abs(context.mouseX-x)<=4 && Math.abs(context.mouseY-area.y-36)<=4)
+                        hint = KimodoConstraints.hint(replay,tick,true,color,view);
                     context.batcher.outline(x - 3, area.y + 33, x + 4, area.y + 40, Colors.setA(Colors.WHITE, .85F));
                 }
+            }
+            if (hint != null && area.w>30) {
+                var font = context.batcher.getFont();
+                String label = elide(hint,area.w-20,font);
+                int left = Math.max(area.x+5,Math.min(context.mouseX+8,area.ex()-font.getWidth(label)-6));
+                context.batcher.textCard(label,left,area.y+7);
             }
         }
     }
 
     static List<Double> mappedKeyTimes(Replay replay) {
+        if (!(replay.form.get() instanceof mchorse.bbs_mod.forms.forms.ModelForm form)) return List.of();
+        var mapped = RigProfiles.channels(form);
         List<java.util.Collection<? extends Number>> tracks = new ArrayList<>();
         for (var entry : replay.properties.tracks.entrySet()) {
             TrackId id = entry.getKey();
             if (id == null || id.kind() != TrackKind.BONE || !id.formPath().isEmpty()
-                || !(replay.form.get() instanceof mchorse.bbs_mod.forms.forms.ModelForm form) || !RigProfiles.channels(form).contains(id.subject())) continue;
+                || !mapped.contains(id.subject())) continue;
             List<Number> times = new ArrayList<>();
             for (Object raw : entry.getValue().getKeyframes()) {
                 if (raw instanceof mchorse.bbs_mod.utils.keyframes.Keyframe<?> keyframe && !isUneditedGenerated(replay,id.subject(),keyframe)) times.add(keyframe.getTick());
@@ -209,9 +233,11 @@ public final class KimodoTimelineOverlay {
             }
             index = new GeneratedIndex(metadata,bones); GENERATED.put(replay,index);
         }
+        var generatedKeys = index.bones().getOrDefault(bone,java.util.Map.of()).get(key.getTick());
+        if (generatedKeys == null) return false;
         var profile=replay.form.get() instanceof mchorse.bbs_mod.forms.forms.ModelForm form?RigProfiles.configured(form):null;
         var q = RigProfiles.rotation(profile,bone,value).normalize();
-        for (var generated : index.bones().getOrDefault(bone,java.util.Map.of()).getOrDefault(key.getTick(),List.of())) {
+        for (var generated : generatedKeys) {
             float dot = Math.abs(q.x*generated.q().get(0)+q.y*generated.q().get(1)+q.z*generated.q().get(2)+q.w*generated.q().get(3));
             if (1F-dot <= .00001F && Math.abs(value.translate.x-generated.t().get(0)) < .0001
                 && Math.abs(value.translate.y-generated.t().get(1)) < .0001 && Math.abs(value.translate.z-generated.t().get(2)) < .0001

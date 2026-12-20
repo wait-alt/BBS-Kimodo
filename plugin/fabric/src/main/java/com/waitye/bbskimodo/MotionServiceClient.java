@@ -216,6 +216,10 @@ public final class MotionServiceClient {
         if (request.options() != null) data.add("generation_options", request.options().json());
         return submitExchange(data).thenApply(value -> Job.parse(value, id));
     }
+    CompletableFuture<JsonObject> cache(JsonObject options) {
+        return exchange("POST", "/cache", options);
+    }
+
     public CompletableFuture<Job> poll(String id) {
         return readExchange("/jobs/" + jobId(id)).thenApply(value -> Job.parse(value, id));
     }

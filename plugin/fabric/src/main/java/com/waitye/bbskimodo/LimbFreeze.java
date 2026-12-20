@@ -81,11 +81,10 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
         return List.copyOf(ranges);
     }
     boolean allFrozen() {return (reference==null?MotionClip.BONES:reference.bones()).stream().allMatch(b -> editable(b).isEmpty());}
-    LimbFreeze unlock(boolean all) {
-        if(all)return new LimbFreeze(editStart,editEnd,seamTicks,List.of(),reference);
+    LimbFreeze unlock(Set<Group> groups) {
         var result=new ArrayList<Lock>();
         for(var l:locks) {
-            if(l.end<=editStart || l.start>=editEnd) {result.add(l);continue;}
+            if(!groups.contains(l.group) || l.end<=editStart || l.start>=editEnd) {result.add(l);continue;}
             if(l.start<editStart)result.add(part(l,l.start,editStart));
             if(l.end>editEnd)result.add(part(l,editEnd,l.end));
         }
@@ -219,7 +218,7 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
         // domain so e.g. 12.1F remains the closed endpoint of a 12.1 selection.
         if(reference!=null && ((float)(reference.origin+tick)<=(float)(reference.origin+editStart)
             ||(float)(reference.origin+tick)>=(float)(reference.origin+editEnd)))chosen=reference;
-        for(var l:locks)if(l.bones().contains(bone)&&(float)(l.origin+tick)>=(float)(l.origin+l.start)
+        for(var l:locks)if(l.curves.containsKey(bone)&&(float)(l.origin+tick)>=(float)(l.origin+l.start)
             &&(float)(l.origin+tick)<=(float)(l.origin+l.end)
             &&(chosen==null||chosen==reference||l.start>=chosen.start))chosen=l;
         if(chosen==null||!chosen.curves.containsKey(bone))return null;
@@ -227,6 +226,31 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
         if(bone.equals(chosen.rootBone())&&!chosen.root.isBlank()) {var root=sampled(bone,chosen.root).interpolate((float)(chosen.origin+tick));value.translate.x=root.translate.x;value.translate.z=root.translate.z;}
         return value;
     }
+    private static MotionClip.Value localValue(RigProfile rig, String bone, PoseTransform pose) {
+        var q = RigProfiles.rotation(rig,bone,pose).normalize();
+        return new MotionClip.Value(new float[]{q.x,q.y,q.z,q.w},
+            new float[]{pose.translate.x,pose.translate.y,pose.translate.z},
+            new float[]{pose.scale.x,pose.scale.y,pose.scale.z});
+    }
+
+    /** Store the protected local values in the adopted clip as well as the live preview.
+     * This keeps hands, feet and auxiliary channels intact when the mask is later removed. */
+    MotionClip restoreTarget(MotionClip clip) {
+        var frames = new ArrayList<MotionClip.Frame>(clip.frames().size());
+        var bones = clip.bones();
+        for (var frame : clip.frames()) {
+            var values = new LinkedHashMap<>(frame.bones());
+            for (String bone : bones) {
+                var pose = frozen(bone, frame.tick());
+                if (pose == null) continue;
+                values.put(bone,localValue(clip.profile(),bone,pose));
+            }
+            frames.add(new MotionClip.Frame(frame.tick(),Map.copyOf(values),frame.soma()));
+        }
+        return new MotionClip(clip.bind(),List.copyOf(frames),clip.source(),clip.sourceHash(),
+            clip.continuation(),clip.editRange(),clip.fullBodyKeyTicks(),clip.profile());
+    }
+
     /** Restore the exact target evaluator after ordinary generation/bake preparation. */
     void protect(FormProperties prepared,KimodoTimelineModel.PromptStrip strip) {
         if(reference==null)throw new IllegalArgumentException("请先捕获选区外的参考动作");
@@ -269,7 +293,7 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
         var frames=new ArrayList<MotionClip.Frame>();
         for(float tick:times){var values=new LinkedHashMap<String,MotionClip.Value>();for(String bone:reference.bones()) {
             var v=frozen(bone,tick);if(v==null)v=(PoseTransform)sampled(bone,reference.curves.get(bone)).interpolate((float)(reference.origin+tick)).copy();
-            var q=RigProfiles.rotation(reference.rig,bone,v).normalize();values.put(bone,new MotionClip.Value(new float[]{q.x,q.y,q.z,q.w},new float[]{v.translate.x,v.translate.y,v.translate.z},new float[]{v.scale.x,v.scale.y,v.scale.z}));
+            values.put(bone,localValue(reference.rig,bone,v));
         }frames.add(new MotionClip.Frame(tick,values));}
         var bind=reference.rig==null?MotionClip.baseline():RigProfiles.retarget(reference.rig,new MotionClip(MotionClip.baseline(),List.of(),"bind")).bind();
         return new MotionClip(bind,frames,"frozen-local-snapshot","",null,null,List.of(),reference.rig);
@@ -292,23 +316,20 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
             double t=key.getTick()-strip.startTick();if(t>=0&&t<=length)times.add(t);
         }
         for(double tick:times) {
-            var frame=new JsonObject();frame.addProperty("tick",tick);var bones=new JsonObject();
+            var target = new LinkedHashMap<String,MotionClip.Value>();
             for(String bone:reference.curves.keySet()) {
                 var v=frozen(bone,tick);if(v==null) {
                     v=(PoseTransform)channels.get(bone).interpolate((float)(strip.startTick()+tick)).copy();
                     if(bone.equals(reference.rootBone())&&!reference.root.isBlank()) {var root=sampled(bone,reference.root).interpolate((float)(strip.startTick()+tick));v.translate.x=root.translate.x;v.translate.z=root.translate.z;}
                 }
-                var q=RigProfiles.rotation(reference.rig,bone,v).normalize();var value=new JsonObject();var qa=new JsonArray();qa.add(q.x);qa.add(q.y);qa.add(q.z);qa.add(q.w);
-                var t=new JsonArray();t.add(v.translate.x);t.add(v.translate.y);t.add(v.translate.z);value.add("q",qa);value.add("t",t);bones.add(bone,value);
+                target.put(bone,localValue(reference.rig,bone,v));
             }
-            if(reference.rig!=null) {
-                var target=new LinkedHashMap<String,MotionClip.Value>();for(var entry:bones.entrySet()) {
-                    var v=entry.getValue().getAsJsonObject();var q=v.getAsJsonArray("q");var t=v.getAsJsonArray("t");
-                    target.put(entry.getKey(),new MotionClip.Value(new float[]{q.get(0).getAsFloat(),q.get(1).getAsFloat(),q.get(2).getAsFloat(),q.get(3).getAsFloat()},new float[]{t.get(0).getAsFloat(),t.get(1).getAsFloat(),t.get(2).getAsFloat()}));
-                }
-                bones=MotionContinuation.jsonBones(RigRetarget.inverse(reference.rig,target));
-            }
-            frame.add("bones",bones);frames.add(frame);
+            // Only the twelve canonical channels belong in the Bridge protection mask.
+            // BBS retains the complete local curves for the mapped rig.
+            var canonical = reference.rig==null ? target : RigRetarget.inverse(reference.rig,target);
+            var frame = MotionContinuation.jsonCanonicalSample(canonical);
+            frame.addProperty("tick",tick);
+            frames.add(frame);
         }
         out.add("reference",frames);var windows=new JsonObject();
         for(String bone:MotionClip.BONES) {var ranges=new JsonArray();String target=reference.rig==null?bone:reference.rig.last(bone);
@@ -371,9 +392,5 @@ record LimbFreeze(double editStart, double editEnd, double seamTicks, List<LimbF
     private static void number(JsonObject data,String key) {
         if(!data.has(key)||!data.get(key).isJsonPrimitive()||!data.getAsJsonPrimitive(key).isNumber()||!Double.isFinite(data.get(key).getAsDouble()))throw new IllegalArgumentException("Invalid freeze number: "+key);
     }
-    String summary() {
-        var out=new StringBuilder(String.format(Locale.ROOT,"选区 %.3f–%.3f tick · 接缝 %.2f tick",editStart,editEnd,seamTicks));
-        for(var lock:locks)out.append(String.format(Locale.ROOT,"\n%s %.3f–%.3f · %s",lock.group.label,lock.start,lock.end,lock.source.equals("bbs-tracks")?"BBS 轨道":"已采用动作"));
-        return out.toString();
-    }
+
 }

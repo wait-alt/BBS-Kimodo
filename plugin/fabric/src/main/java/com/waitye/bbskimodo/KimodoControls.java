@@ -63,6 +63,8 @@ public final class KimodoControls extends UISection {
         Replay nativeTimelineOwner;
         String nativeTimelineData;
         boolean transitionShortcut;
+        String constraintSummary = "";
+        boolean submittedPoses, submittedRoots;
         Replay nativeGenerationOwner;
         KimodoNativeResult nativeResult;
         boolean nativeStagePending;
@@ -308,7 +310,11 @@ public final class KimodoControls extends UISection {
             UI.labelRow(KimodoText.key("segment_end"), nativeStripEnd),
             UI.label(KimodoText.key("segment_prompt")), nativeStripPrompt,
             nativeGenerate, nativeTransition,
-            new UIButton(IKey.raw("选区与肢体冻结"),b -> openFreeze(selected.get(),session.nativeStripIndex)),
+            new UIButton(KimodoText.key("constraint_report"), b -> showConstraints()),
+            new mchorse.bbs_mod.ui.framework.elements.utils.UIText((IKey)() ->
+                selected.get() == session.nativeGenerationOwner && !session.nativeGenerationIndices.isEmpty()
+                    ? session.constraintSummary : "").updates(),
+            new UIButton(IKey.raw("肢体冻结"),b -> openFreeze(selected.get(),session.nativeStripIndex)),
             new mchorse.bbs_mod.ui.framework.elements.utils.UIText((IKey)this::candidateStatus).updates().tooltip((IKey)this::candidateStatus),
             UI.row(candidatePrevious,candidateNext), UI.row(candidatePreview,candidateCancel),
             UI.row(candidateAdopt,candidateClear),candidateWindow,
@@ -326,6 +332,8 @@ public final class KimodoControls extends UISection {
         var skeletonWidth=new UITrackpad(v->KimodoSettings.skeletonWidth.set(v.floatValue())).limit(1,8);skeletonWidth.setValue(KimodoSettings.skeletonWidth.get());
         var nodeSize=new UITrackpad(v->KimodoSettings.skeletonNodeSize.set(v.floatValue())).limit(2,16);nodeSize.setValue(KimodoSettings.skeletonNodeSize.get());
         viewport.fields.add(rootGizmo,
+            new UIToggle(KimodoText.key("constraint_view"),KimodoSettings.constraintView.get(),
+                t -> KimodoSettings.constraintView.set(t.getValue())),
             new UIToggle(KimodoText.key("root_trajectory"),KimodoSettings.rootTrajectory.get(),t -> KimodoSettings.rootTrajectory.set(t.getValue())),
             new UIToggle(KimodoText.key("skeleton"),KimodoSettings.skeleton.get(),t -> KimodoSettings.skeleton.set(t.getValue())),
             new UIToggle(KimodoText.key("skeleton_ghosts"),KimodoSettings.skeletonGhosts.get(),t -> KimodoSettings.skeletonGhosts.set(t.getValue())),
@@ -382,7 +390,7 @@ public final class KimodoControls extends UISection {
         loadOriginalButton.setEnabled(task.state().equals("complete") && !task.originalPath().isBlank() && !busy);
         if(!session.checking && !KimodoSettings.bridgeEndpoint.get().equals(session.healthEndpoint))health();
         health.setEnabled(!session.checking);
-        boolean routeIdle = !task.active() && !task.inFlight() && !busy;
+        boolean routeIdle = !task.active() && !task.inFlight() && !busy && !session.bridgeStarting && !session.editorChecking;
         boolean nativeReady = routeIdle && !session.nativeTimeline.strips().isEmpty();
         nativeStripIndex.limit(1, Math.max(1, session.nativeTimeline.strips().size()));
         nativeStripIndex.setEnabled(nativeReady);
@@ -390,8 +398,8 @@ public final class KimodoControls extends UISection {
         nativeStripEnd.setEnabled(nativeReady);
         nativeStripPrompt.setEnabled(nativeReady);
         nativeStripDelete.setEnabled(nativeReady);
-        nativeGenerate.setEnabled(nativeReady && !session.editorChecking && !session.bridgeStarting);
-        nativeTransition.setEnabled(nativeReady && !session.editorChecking && !session.bridgeStarting);
+        nativeGenerate.setEnabled(nativeReady);
+        nativeTransition.setEnabled(nativeReady);
         nativeStripAdd.setEnabled(routeIdle && session.nativeTimeline.strips().size() < 64);
         nativePoseConditions.setEnabled(routeIdle);
         nativeRootConditions.setEnabled(routeIdle);
@@ -544,10 +552,11 @@ public final class KimodoControls extends UISection {
             if(!controls.nativeEditIdle() || controls.panel.getData()!=film || controls.selected.get()!=replay
                 || index>=controls.session.nativeTimeline.strips().size() || !original.equals(controls.session.nativeTimeline.strips().get(index)))
                 throw new IllegalArgumentException("影片或条带已改变，请重新打开冻结面板");
+            if (java.util.Objects.equals(original.freeze(),value)) return;
             var copy=new java.util.ArrayList<>(controls.session.nativeTimeline.strips());copy.set(index,original.withFreeze(value));
             controls.commitStripMetadata(copy);KimodoMainPreview.closeCandidate(replay);controls.staged=null;controls.storedStripId=null;
             controls.refreshNativeStrip();controls.restoreMainPreviews();
-        },() -> {controls.session.nativeTimeline.selectAdjacent(index,false);generateNativeStrip(replay,index,true);}),.94F,.88F);
+        },() -> {controls.session.nativeTimeline.selectAdjacent(index,false);generateNativeStrip(replay,index,true);}),.72F,.78F);
     }
     private String candidateStatus() {
         var strip=currentStrip(); if(strip==null || strip.pending()==null) return KimodoText.text("candidate_none");
@@ -838,6 +847,39 @@ public final class KimodoControls extends UISection {
             }));
     }
 
+    static KimodoConstraints.View constraintView(Replay replay) {
+        if (!KimodoSettings.constraintView.get()) return null;
+        var controls = forReplay(replay);
+        if (controls == null) return null;
+        var session = controls.session;
+        if (session.nativeGenerationOwner == replay && session.nativeResult != null &&
+                (session.task.snapshot().active() || session.bridgeStarting))
+            return new KimodoConstraints.View(session.nativeResult.strips(),session.submittedPoses,session.submittedRoots);
+        var current = controls.currentStrip();
+        if (current == null) return null;
+        try {
+            var strips = session.nativeTimeline.selectedContiguous();
+            return new KimodoConstraints.View(strips.isEmpty() ? java.util.List.of(current) : strips,
+                session.nativePoseConditions,session.nativeRootConditions);
+        } catch (IllegalArgumentException invalidSelection) {
+            return new KimodoConstraints.View(java.util.List.of(),false,false);
+        }
+    }
+
+    private void showConstraints() {
+        Replay actor = selected.get();
+        var strip = currentStrip();
+        if (actor == null || strip == null) { status=KimodoText.text("library_select_strip"); return; }
+        try {
+            var audit = KimodoConstraints.capture(actor,strip,session.nativePoseConditions,session.nativeRootConditions);
+            var report = new UITextareaOverlayPanel(KimodoText.key("constraint_report"),IKey.EMPTY);
+            report.text.setText(KimodoText.text("reading"));
+            UIOverlay.addOverlay(getContext(),report,.85F,.8F);
+            CompletableFuture.supplyAsync(audit::report).whenComplete((result,error) -> MinecraftClient.getInstance().execute(
+                () -> report.text.setText(error == null ? result : MotionServiceClient.errorMessage(error))));
+        } catch (RuntimeException error) { status=KimodoText.error(error.getMessage()); }
+    }
+
     static boolean nativeStripSelected(Replay replay, int index) {
         var controls = forReplay(replay);
         return controls != null && controls.session.nativeTimeline.selected().contains(index);
@@ -853,7 +895,7 @@ public final class KimodoControls extends UISection {
 
     private boolean nativeEditIdle() {
         var controller=panel.getController();
-        return !busy && !session.editorChecking && !session.task.snapshot().active() && !session.task.snapshot().inFlight()
+        return !busy && !session.bridgeStarting && !session.editorChecking && !session.task.snapshot().active() && !session.task.snapshot().inFlight()
             && !controller.isPlaying() && !controller.isRecording() && !controller.canControl() && !panel.isFlying();
     }
 
@@ -922,7 +964,8 @@ public final class KimodoControls extends UISection {
             for(int i=0;i<expanded.size();i++)if(i==index || selection.contains(index)&&selection.contains(i)) {
                 var item=expanded.get(i);if(item.freeze()==null)continue;
                 var full=item.freeze().wholeStrip(item.endTick()-item.startTick());
-                if(!full.equals(item.freeze())){expanded.set(i,item.withFreeze(full));changed=true;}
+                if (full.locks().isEmpty()) full = null;
+                if (!item.freeze().equals(full)) { expanded.set(i,item.withFreeze(full)); changed=true; }
             }
             if(changed)controls.commitStripMetadata(expanded);
         }
@@ -1237,7 +1280,8 @@ public final class KimodoControls extends UISection {
     /** Promote a completed native request into the normal file/stage pipeline and keep strip state
      * synchronized even when the user leaves the panel open while the bridge is running. */
     private void handleNativeGenerationTask() {
-        if (session.nativeGenerationIndices.isEmpty()) return;
+        // While the Bridge starts, task still holds the previous job's terminal state.
+        if (session.bridgeStarting || session.nativeGenerationIndices.isEmpty()) return;
         var task = session.task.snapshot();
         if (session.nativeStagePending && selected.get() == session.nativeGenerationOwner && !busy) {
             session.nativeStagePending = false;
@@ -1284,7 +1328,7 @@ public final class KimodoControls extends UISection {
                     var strip=strips.get(index);var candidates=new java.util.ArrayList<CandidateBatch.Candidate>();
                     if(strip.freeze()!=null)strip.freeze().verify(owner,strip,binding.film());
                     for(var candidate:batch.candidates()) candidates.add(candidate.usable()?new CandidateBatch.Candidate(candidate.id(),candidate.seed(),
-                        KimodoStoredMotion.encode(KimodoStoredMotion.slice(RigProfiles.targetSource(owner,MotionClip.parse(candidate.motion()),binding.start()),strip.startTick()-binding.start(),strip.endTick()-binding.start())),candidate.error()):candidate);
+                        storeStripMotion(RigProfiles.targetSource(owner,MotionClip.parse(candidate.motion()),binding.start()),strip,binding.start()),candidate.error()):candidate);
                     int chosen=0;while(!candidates.get(chosen).usable()) chosen++;
                     var pending=new CandidateBatch(taskId,RigProfiles.hash((ModelForm)owner.form.get()),MotionRange.hash(owner,(int)strip.startTick(),(int)strip.endTick()),rootHash,strip.id(),binding.film(),binding.actor(),
                         strip.startTick(),strip.endTick(),options,candidates,chosen);
@@ -1326,8 +1370,7 @@ public final class KimodoControls extends UISection {
                 for(int index:binding.indices()) {
                     var strip=strips.get(index);
                     if(strip.freeze()!=null)strip.freeze().verify(owner,strip,binding.film());
-                    strips.set(index,strip.withMotion(KimodoStoredMotion.encode(KimodoStoredMotion.slice(RigProfiles.targetSource(owner,clip,binding.start()),
-                        strip.startTick()-binding.start(),strip.endTick()-binding.start())),taskId).withPreviewEnabled(true));
+                    strips.set(index,strip.withMotion(storeStripMotion(RigProfiles.targetSource(owner,clip,binding.start()),strip,binding.start()),taskId).withPreviewEnabled(true));
                 }
                 model.replaceStripsPreservingSelection(strips);
                 panel.flushUndo(); access.kimodo$timeline(model); panel.flushUndo();
@@ -1490,10 +1533,13 @@ public final class KimodoControls extends UISection {
                 throw new IllegalArgumentException("Native source actor changed; select the strip again");
             if (!(selected.get().form.get() instanceof ModelForm sourceForm)) throw new IllegalArgumentException("Root ModelForm required");
             validateModel(sourceForm, MotionClip.baseline());
+            session.submittedPoses = session.transitionShortcut || session.nativePoseConditions;
+            session.submittedRoots = session.transitionShortcut || session.nativeRootConditions;
             var nativeConditions = NativeGenerationConditions.capture(selected.get(), source.start(), source.end(),
-                source.sourceHash(), session.transitionShortcut || session.nativePoseConditions, session.transitionShortcut || session.nativeRootConditions);
+                source.sourceHash(), session.submittedPoses, session.submittedRoots);
             var protection = LimbFreeze.request(selected.get(), selectedNative, filmId());
             if (protection != null) nativeConditions.add("local_protection", protection);
+            session.constraintSummary = KimodoConstraints.summary(nativeConditions);
             if (session.nativeGenerationOptions != null) {
                 var identity = new com.google.gson.JsonObject();
                 identity.addProperty("film_id", source.film());
@@ -1522,9 +1568,17 @@ public final class KimodoControls extends UISection {
         String requestedEndpoint = KimodoSettings.bridgeEndpoint.get();
         int requestedPort;
         try { requestedPort = java.net.URI.create(new MotionServiceClient(requestedEndpoint).endpoint()).getPort(); }
-        catch (RuntimeException error) { session.bridgeStarting = false; status = KimodoText.error(error.getMessage()); return; }
+        catch (RuntimeException error) {
+            session.bridgeStarting = false;
+            if (nativeRequest) {
+                updateNativeGenerationState(KimodoTimelineModel.GenerationState.FAILED, "");
+                clearNativeGenerationState(session);
+            }
+            status = KimodoText.error(error.getMessage());
+            return;
+        }
         status = KimodoText.text("bridge_starting_port", requestedPort);
-        KimodoServiceLauncher.start(false, requestedEndpoint).whenComplete((result, failure) ->
+        KimodoCacheSettings.start(requestedEndpoint, false).whenComplete((result, failure) ->
             MinecraftClient.getInstance().execute(() -> {
                 session.bridgeStarting = false;
                 if (failure != null) {
@@ -1678,13 +1732,19 @@ public final class KimodoControls extends UISection {
         }));
     }
 
+    static String storeStripMotion(MotionClip clip, KimodoTimelineModel.PromptStrip strip, double start) {
+        var slice = KimodoStoredMotion.slice(clip,strip.startTick()-start,strip.endTick()-start);
+        if (strip.freeze()!=null) slice = strip.freeze().restoreTarget(slice);
+        return KimodoStoredMotion.encode(slice);
+    }
+
     private void persistNativeMotion(MotionClip clip) {
         var copy = new java.util.ArrayList<>(session.nativeTimeline.strips());
         boolean changed=false;
         for (int index : session.nativeGenerationIndices) {
             var strip=copy.get(index);
             if(strip.resultVersion().equals(session.nativeGenerationTaskId) && !strip.motionJson().isBlank()) continue;
-            String json=KimodoStoredMotion.encode(KimodoStoredMotion.slice(clip,strip.startTick()-start,strip.endTick()-start));
+            String json=storeStripMotion(clip,strip,start);
             copy.set(index,strip.withMotion(json,session.nativeGenerationTaskId));
             changed=true;
         }

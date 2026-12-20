@@ -53,7 +53,7 @@ final class LocalProtectionChecks {
         var freeze=new LimbFreeze(5.25,34.75,3,List.of(arm),reference);
         check(freeze.equals(LimbFreeze.parse(freeze.json())),"freeze film round trip");
         var windows=freeze.editable("left_arm");check(windows.size()==2&&windows.get(0)[1]==12.1&&windows.get(1)[0]==20.2,"disjoint editable intervals");
-        check(freeze.selection(14.5,17.25,3,40).unlock(false).locks().size()==2,"fractional partial unlock retains both sides");
+        check(freeze.selection(14.5,17.25,3,40).unlock(Set.of(LimbFreeze.Group.LEFT_ARM)).locks().size()==2,"fractional partial unlock retains both sides");
         var strip=new KimodoTimelineModel.PromptStrip(0,40,"walk").withFreeze(freeze);
         freeze.protect(props,strip);
         for(String b:MotionClip.BONES)for(float t=0;t<=40;t+=.125F)if(freeze.protectedAt(b,t))same(curve(0).interpolate(t),(PoseTransform)props.get(TrackId.bone("",b)).interpolate(t),"protected write "+b+" @"+t);

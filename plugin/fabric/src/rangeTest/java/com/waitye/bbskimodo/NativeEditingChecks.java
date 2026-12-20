@@ -21,6 +21,16 @@ final class NativeEditingChecks {
     }
     static void run(MotionClip diagnostic) { run(diagnostic, false); }
     static void run(MotionClip diagnostic, boolean production) {
+        var view = new KimodoConstraints.View(List.of(new KimodoTimelineModel.PromptStrip(100,160,"test")),true,false);
+        check(view.collisions(List.of(99D,100D,112.5D,112.51D,160D,161D)).equals(java.util.Set.of(112.5F)),
+            "only the closest source tick reaches each model frame");
+        check(view.color(110,false,true)==KimodoConstraints.WARNING && view.color(110,true,false)==KimodoConstraints.OFF
+            && view.color(99,false,false)==KimodoConstraints.OFF, "disabled and out-of-range keys stay grey");
+        var shortest = new KimodoConstraints.View(List.of(new KimodoTimelineModel.PromptStrip(0,1,"test")),true,true);
+        check(shortest.collisions(List.of(0D,.2D,.9D,1D)).equals(java.util.Set.of(.2F,.9F)), "one tick endpoint grid");
+        check(KimodoConstraints.angle(new float[]{0,0,0,1},new float[]{0,0,0,-1})==0, "quaternion sign does not change pose");
+        check(Math.abs(KimodoConstraints.angle(new float[]{0,0,0,1},new float[]{1,0,0,1})-90)<.0001,
+            "local angle in degrees");
         var conditionTimes = NativeGenerationConditions.schedule(100, 160,
             List.of(99D,100D,112.5D,112.51D,160D,161D), List.of(130D,160D), true,true);
         check(conditionTimes.keySet().equals(new java.util.TreeSet<>(List.of(0,19,45,89))), "endpoint-aligned grid, merge dense markers, exclude out of range");

@@ -19,6 +19,11 @@ final class KimodoSettings {
         new KimodoProjectSettingsWidgets.ProjectRoot(System.getProperty("user.dir", "."));
     static final KimodoProjectSettingsWidgets.PythonPath pythonPath = new KimodoProjectSettingsWidgets.PythonPath("");
     static final ValueInt editorWebPort = new ValueInt("editor_web_port",18090,1024,65535);
+    static final KimodoCacheSettings.Mode cacheMode = new KimodoCacheSettings.Mode("cache_mode");
+    static final ValueInt cacheMinutes = new ValueInt("cache_minutes",5,1,120);
+    static final ValueBoolean cachePrompts = new ValueBoolean("cache_prompts",true);
+    static final ValueBoolean preload = new ValueBoolean("preload",false);
+    static final ValueBoolean constraintView = new ValueBoolean("constraint_view",false);
     static final ValueBoolean skeleton = new ValueBoolean("skeleton",true);
     static final ValueBoolean skeletonGhosts = new ValueBoolean("skeleton_ghosts",false);
     static final ValueInt skeletonGhostBeforeCount = new ValueInt("skeleton_ghost_before_count",2,0,10);
@@ -62,6 +67,8 @@ final class KimodoSettings {
     static void register(SettingsBuilder builder) {
         builder.category("connection", Icons.SERVER);
         builder.register(editorEndpoint).register(bridgeEndpoint).register(projectRoot).register(pythonPath).register(editorWebPort);
+        builder.category("performance", Icons.PROCESSOR);
+        builder.register(cacheMinutes).register(cachePrompts).register(preload).register(cacheMode);
         builder.category("generation", Icons.PROCESSOR);
         builder.register(nativePoseConditions).register(nativeRootConditions);
         builder.category("import", Icons.DOWNLOAD);
@@ -69,7 +76,7 @@ final class KimodoSettings {
             .register(clearMappedKeys).register(keepEndReset).register(disableIK)
             .register(followSourceRange).register(preserveFullBodyStyle).register(fillMissingFullBodyKeys);
         builder.category("appearance", Icons.SETTINGS);
-        builder.register(rootGizmo).register(rootTrajectory).register(skeleton).register(skeletonGhosts)
+        builder.register(rootGizmo).register(rootTrajectory).register(skeleton).register(constraintView).register(skeletonGhosts)
             .register(skeletonGhostBeforeCount).register(skeletonGhostBeforeColor)
             .register(skeletonGhostAfterCount).register(skeletonGhostAfterColor)
             .register(skeletonWidth).register(skeletonNodes).register(skeletonNodesFixed).register(skeletonNodeSize).register(keyframeStyle);

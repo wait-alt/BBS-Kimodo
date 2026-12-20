@@ -171,7 +171,7 @@ public final class KimodoTimelineInteraction {
         menu.action(Icons.ADD, KimodoText.key("native_add_strip"), () -> addStrip(context, replay,
             keyframes.fromGraphX(context.mouseX) + keyframes.getClipOffset()));
         menu.action(Icons.EDIT, count>1?IKey.raw("修改所选 "+count+" 个条带的提示词"):KimodoText.key("native_edit_prompt"), () -> editPrompt(context, replay, index));
-        menu.action(Icons.EDIT, IKey.raw("选区与肢体冻结"), () -> KimodoControls.openFreeze(replay,index));
+        menu.action(Icons.EDIT, IKey.raw("肢体冻结"), () -> KimodoControls.openFreeze(replay,index));
         menu.action(Icons.PLAY, KimodoText.key("native_generate"), () -> KimodoControls.generateNativeStrip(replay, index));
         menu.action(Icons.PLAY,KimodoText.key("native_transition"),() -> KimodoControls.generateNativeTransition(replay,index));
         menu.action(Icons.ADD,KimodoText.key("motion_library"),() -> KimodoControls.openLibrary(replay,index));

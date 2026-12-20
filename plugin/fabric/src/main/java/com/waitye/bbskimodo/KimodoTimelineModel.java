@@ -82,7 +82,7 @@ public final class KimodoTimelineModel {
         }
         public PromptStrip withBounds(double start, double end) {
             if(freeze!=null && (start!=startTick || end!=endTick))
-                throw new IllegalArgumentException("条带存在选区参考；请先清除选区和冻结再移动、裁切或缩放，以免改变原局部轨道");
+                throw new IllegalArgumentException("条带存在选区参考；请先在肢体冻结中清空再移动、裁切或缩放，以免改变原局部轨道");
             // Candidate source binding is no longer valid after a move/resize. Adopted motion
             // retains the established fit-to-strip behavior; pending candidates are discarded.
             return start == startTick && end == endTick ? this : new PromptStrip(start, end, prompt, state, resultVersion, generatedKeys, previewEnabled,id,motionJson,options,null);

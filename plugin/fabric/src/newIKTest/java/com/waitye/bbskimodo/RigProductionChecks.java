@@ -146,6 +146,14 @@ final class RigProductionChecks {
     static void inference(Fixture f,Film film,Replay replay,KimodoTimelineModel.PromptStrip strip,KimodoNativeResult captured) throws Exception {
         var nativeRequest=NativeGenerationConditions.capture(replay,0,40,MotionRange.hash(replay,0,40),true,true);
         nativeRequest.add("local_protection",LimbFreeze.request(replay,List.of(strip),film.getId()));
+        for (var frame : nativeRequest.getAsJsonObject("local_protection").getAsJsonArray("reference")) {
+            check(frame.getAsJsonObject().getAsJsonObject("bones").keySet().equals(MotionClip.BONES),
+                "local protection only uses canonical channels");
+        }
+        var joints = nativeRequest.getAsJsonArray("samples").get(0).getAsJsonObject().getAsJsonObject("soma");
+        check(joints!=null && joints.keySet().containsAll(Set.of("LeftHand","RightHand","LeftFoot","RightFoot")),
+            "native pose retains hands and feet");
+        check(strip.freeze().frozen("rig.left_arm_end",7.33F)!=null,"arm lock includes hand");
         var identity=new com.google.gson.JsonObject();identity.addProperty("film_id",film.getId());identity.addProperty("actor_id",replay.getId());var ids=new com.google.gson.JsonArray();ids.add(strip.id());identity.add("strip_ids",ids);identity.addProperty("root_sha256",CandidateBatch.rootHash(((KimodoReplayAccess)replay).kimodo$root().toData()));nativeRequest.add("identity",identity);
         var payload=new com.google.gson.JsonObject();payload.addProperty("prompt","A person turns their torso and steps sideways.");payload.addProperty("duration",2);payload.addProperty("seed",44);payload.addProperty("steps",10);payload.add("native_conditions",nativeRequest);
         var options=com.google.gson.JsonParser.parseString("{\"schema\":\"bbs-kimodo-generation-options/1\",\"num_samples\":2,\"cfg\":true,\"text_weight\":2,\"constraint_weight\":2,\"transition_frames\":5,\"postprocess\":true,\"root_margin\":0.04}");payload.add("generation_options",options);
@@ -161,7 +169,17 @@ final class RigProductionChecks {
             java.lang.ref.Reference.reachabilityFence(controls);
             check(unchanged.equals(actor.properties.get(TrackId.bone("","ornament")).toData()),"real inference leaves ignored track intact");
             for(float tick:new float[]{2.5F,4.75F,7.33F,12.1F})for(String bone:f.profile.groupBones(LimbFreeze.Group.LEFT_ARM.bones))same(strip.freeze().frozen(bone,tick),(PoseTransform)actor.properties.get(TrackId.bone("",bone)).interpolate(tick),"real inference target frozen curve");
-            check(MotionClip.parse(KimodoStoredMotion.unpack(KimodoStoredMotion.encode(target))).profile().hash().equals(f.profile.hash()),"real inference stored target roundtrip");
+            var stored = MotionClip.parse(KimodoStoredMotion.unpack(KimodoControls.storeStripMotion(target,strip,0)));
+            check(stored.profile().hash().equals(f.profile.hash()),"real inference stored target roundtrip");
+            for (var frame : stored.frames()) {
+                for (String bone : stored.bones()) {
+                    var expected = strip.freeze().frozen(bone,frame.tick());
+                    if (expected==null) continue;
+                    var actual = MotionWriter.pose(frame.bones().get(bone));
+                    same(actual,expected,"stored frozen channel "+bone);
+                    near(actual.scale,expected.scale,"stored frozen scale "+bone);
+                }
+            }
         }
     }
     static java.lang.reflect.Field field(String name) throws Exception {var f=KimodoRigEditor.class.getDeclaredField(name);f.setAccessible(true);return f;}
@@ -389,7 +407,21 @@ final class RigProductionChecks {
     static void run() throws Exception {
         restAlignment();
         var canonical=MotionClip.read(java.nio.file.Path.of(System.getProperty("kimodo.test.clip")));
-        for(String backend:List.of("cubic","bobj")){var f=fixture(backend);numerical(f,canonical);integration(f,canonical);candidates(f,canonical);editor(f);actorMatrices(f);partialMappings(f,canonical);}
+        for (String backend : List.of("cubic","bobj")) {
+            var f = fixture(backend);
+            numerical(f,canonical);
+            var extended = f.profile.withMapping("soma:LeftHand",List.of("rig.left_arm_end"))
+                .withMapping("soma:RightHand",List.of("rig.right_arm_end"))
+                .withMapping("soma:LeftFoot",List.of("rig.left_leg_end"))
+                .withMapping("soma:RightFoot",List.of("rig.right_leg_end"));
+            RigProfiles.save(extended);
+            try { integration(new Fixture(f.instance,extended),canonical); }
+            finally { RigProfiles.save(f.profile); }
+            candidates(f,canonical);
+            editor(f);
+            actorMatrices(f);
+            partialMappings(f,canonical);
+        }
         System.out.println("BBS_KIMODO_RIG_PRODUCTION_OK "+checks);
     }
 }

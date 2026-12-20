@@ -16,6 +16,38 @@ from timing import endpoint_fps, model_frames, require_tick_duration
 from generation_options import validate_options
 
 
+def cached_nf4_encoder(prompts, directory, resources, generator):
+    # Keep only CPU vectors between requests. The motion network and NF4 weights
+    # must not compete for VRAM on smaller cards.
+    import gc
+    import torch
+    from kimodo.sanitize import sanitize_texts
+    from nf4_encoder import preencode, PromptEncoder
+    texts = list(dict.fromkeys(sanitize_texts(prompts)))
+    cache = resources.setdefault("embeddings", {})
+    missing = [text for text in texts if text not in cache and text.strip()]
+    if missing:
+        weights = list(generator.parameters()) if generator is not None else []
+        devices = [p.device for p in weights]
+        try:
+            for parameter in weights:
+                parameter.data = parameter.data.cpu()
+            gc.collect()
+            torch.cuda.empty_cache()
+            encoded = preencode(missing, directory)
+            cache.update(encoded.values)
+        finally:
+            for parameter, device in zip(weights, devices):
+                parameter.data = parameter.data.to(device)
+    for text in texts:
+        if text in cache:
+            cache[text] = cache.pop(text)
+    vectors = [cache[t] if t.strip() else torch.zeros(4096) for t in texts]
+    while len(cache) > 128:
+        del cache[next(iter(cache))]
+    return PromptEncoder(texts, torch.stack(vectors))
+
+
 def generate(prompt, duration, seed, steps, model, output, postprocess=False, assets=None, path=None, segments=None, continuation=None, native_conditions=None, options=None, resources=None, progress=None, studio_edit=None):
     from generation_progress import GenerationProgress
     progress = progress or GenerationProgress()
@@ -48,7 +80,14 @@ def generate(prompt, duration, seed, steps, model, output, postprocess=False, as
     backend = (assets or {}).get("text_encoder_backend", "official")
     encoder = None
     generator = (resources or {}).get("generator")
-    if generator is None and backend == "local-nf4":
+    if backend == "local-nf4" and resources is not None and resources.get("persistent"):
+        progress.phase("encoding_text")
+        encoder = cached_nf4_encoder([prompt] if segments is None else [s["prompt"] for s in segments],
+                                     Path(assets["models_directory"]) / assets["text_encoder"]["directory"],
+                                     resources, generator)
+        if generator is not None:
+            generator.text_encoder = encoder
+    elif generator is None and backend == "local-nf4":
         progress.phase("encoding_text")
         from nf4_encoder import preencode
         encoder = preencode(prompt if segments is None else [s["prompt"] for s in segments],
@@ -166,14 +205,15 @@ def generate(prompt, duration, seed, steps, model, output, postprocess=False, as
     return metrics
 
 
-def generate_candidates(prompt, duration, seed, steps, model, output, *, options, **kwargs):
+def generate_candidates(prompt, duration, seed, steps, model, output, *, options, resources=None, **kwargs):
     """Sequential samples share one model/encoder. Publish each finished result atomically."""
     options = validate_options(options)
     output = Path(output)
     manifest_path = output.with_name("candidates.json")
     manifest = {"schema": "bbs-kimodo-candidates/1", "generation_options": options,
                 "seed_strategy": "sequential-mod-2147483648", "inference_batch_size": 1, "candidates": []}
-    resources = {}
+    if resources is None:
+        resources = {}
     for index in range(options["num_samples"]):
         from generation_progress import GenerationProgress
         progress = GenerationProgress(index + 1, options["num_samples"])
@@ -186,6 +226,8 @@ def generate_candidates(prompt, duration, seed, steps, model, output, *, options
             target.with_suffix(".inference.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             entry.update(status="complete", npz_path=str(target), metrics_path=str(target.with_suffix(".inference.json")))
         except Exception as error:
+            if resources.get("persistent") and "out of memory" in str(error).lower():
+                resources["memory_pressure"] = True
             progress.phase("candidate_failed")
             entry.update(status="failed", error=f"{type(error).__name__}: {error}")
             print(json.dumps({"event": "candidate_failed", **entry}), flush=True)
@@ -198,7 +240,39 @@ def generate_candidates(prompt, duration, seed, steps, model, output, *, options
     return manifest
 
 
-def main():
+def prepare_resources(resources, model, assets):
+    identity = (model, assets["models_directory"], assets["repositories"], assets.get("text_encoder"))
+    if resources.get("identity") != identity:
+        cache_prompts = resources.get("cache_prompts", True)
+        resources.clear()
+        resources.update(identity=identity, persistent=True, cache_prompts=cache_prompts)
+    if not resources["cache_prompts"]:
+        resources.pop("embeddings", None)
+
+
+def preload(model, directory, resources):
+    from gpu_lock import gpu_lease
+    configure_cache(directory)
+    os.environ["TEXT_ENCODER_MODE"] = "local"
+    os.environ.setdefault("TEXT_ENCODER_DEVICE", "cpu")
+    assets = inspect_assets(directory)
+    if not assets["weights_ready"]:
+        raise RuntimeError(assets["weights_error"])
+    prepare_resources(resources, model, assets)
+    if "generator" in resources:
+        return
+    with gpu_lease(directory):
+        import torch
+        from kimodo import load_model
+        options = {}
+        if assets.get("text_encoder_backend") == "local-nf4":
+            from nf4_encoder import PromptEncoder
+            options["text_encoder"] = PromptEncoder([], torch.empty(0, 4096))
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        resources["generator"] = load_model(modelname=model, device=device, **options)
+
+
+def main(argv=None, resources=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt")
     parser.add_argument("--duration", type=float, required=True)
@@ -214,7 +288,7 @@ def main():
     parser.add_argument("--native-conditions", type=Path, help="Sparse BBS poses and root nodes")
     parser.add_argument("--generation-options", type=Path, help="Versioned request-level options")
     parser.add_argument("--studio-edit", type=Path, help="Validated canonical Studio edit state")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     assets = inspect_assets(args.models_dir)
     if not assets["weights_ready"]:
         raise SystemExit(assets["weights_error"])
@@ -240,10 +314,16 @@ def main():
     from generation_progress import GenerationProgress
     GenerationProgress(candidates=options["num_samples"] if options else 1).phase("waiting_gpu")
     with gpu_lease(args.models_dir):
+        if resources is not None:
+            prepare_resources(resources, args.model, assets)
         function = generate_candidates if options is not None else generate
         metrics = function(args.prompt, args.duration, args.seed, args.diffusion_steps, args.model, args.output,
                            postprocess=not args.no_postprocess, assets=assets, path=path, segments=segments,
-                           continuation=continuation, native_conditions=native, studio_edit=studio, **({"options": options} if options else {}))
+                           continuation=continuation, native_conditions=native, studio_edit=studio, resources=resources, **({"options": options} if options else {}))
+    if resources is not None and not resources["cache_prompts"]:
+        resources.pop("embeddings", None)
+        if assets.get("text_encoder_backend") == "local-nf4":
+            resources["generator"].text_encoder = None
     metrics["weights"] = assets["repositories"]
     if "text_encoder" in assets:
         metrics["text_encoder"] = assets["text_encoder"]

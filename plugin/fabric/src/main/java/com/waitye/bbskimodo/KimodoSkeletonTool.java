@@ -34,21 +34,27 @@ final class KimodoSkeletonTool extends FilmEditorTool {
     static List<Float> ghostTicks(mchorse.bbs_mod.film.replays.Replay replay) {
         return KimodoTimelineOverlay.mappedKeyTimes(replay).stream().map(Double::floatValue).toList();
     }
-    private List<KimodoGhostLayout.Sample> updateGhosts(Replay replay) {
+    private List<KimodoGhostLayout.Sample> updateGhosts(Replay replay, KimodoConstraints.View constraints) {
         var film = controller.panel.getData();
         int before = KimodoSettings.skeletonGhostBeforeCount.get();
         int after = KimodoSettings.skeletonGhostAfterCount.get();
-        if (!KimodoSettings.skeletonGhosts.get() || film == null || before + after == 0) {
+        boolean authored = constraints != null && constraints.poses() && !constraints.strips().isEmpty();
+        if (film == null || !authored && (!KimodoSettings.skeleton.get() || !KimodoSettings.skeletonGhosts.get() || before + after == 0)) {
             ghosts.clear();
             return List.of();
         }
         var handler = controller.panel.getUndoHandler();
         var undo = handler == null ? null : handler.getUndoManager().getCurrentUndo();
+        if (authored) {
+            var strips = constraints.strips();
+            return ghosts.update(film.replays,replay,undo,controller.panel.getCursor(0F),before,after,true,constraints.roots(),
+                strips.get(0).startTick(),strips.get(strips.size()-1).endTick());
+        }
         return ghosts.update(film.replays, replay, undo, controller.panel.getCursor(0F), before, after);
     }
 
     @Override public void renderTool(WorldRenderContext context) {
-        if (!KimodoSettings.skeleton.get()) {
+        if (!KimodoSettings.skeleton.get() && !KimodoSettings.constraintView.get()) {
             stopTool();
             return;
         }
@@ -72,8 +78,13 @@ final class KimodoSkeletonTool extends FilmEditorTool {
                 cachedModelId = modelId;
                 ghosts.clear();
             }
-            var current = points(controller, replay, parents.keySet());
-            var samples = updateGhosts(replay);
+            var constraints = KimodoControls.constraintView(replay);
+            if (constraints == null && !KimodoSettings.skeleton.get()) return;
+            var samples = updateGhosts(replay,constraints);
+            var currentFrozen = constraints == null ? Set.<String>of() : constraints.frozen(controller.panel.getCursor(0F));
+            boolean drawCurrent = KimodoSettings.skeleton.get() || !currentFrozen.isEmpty();
+            if (!drawCurrent && samples.isEmpty()) return;
+            var current = drawCurrent ? points(controller, replay, parents.keySet()) : null;
             var camera=context.camera().getPos();
             var view=new Matrix4f(context.matrixStack().peek().getPositionMatrix()).translate(-(float)camera.x,-(float)camera.y,-(float)camera.z);
             boolean depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST),write=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),cull=GL11.glIsEnabled(GL11.GL_CULL_FACE),blend=GL11.glIsEnabled(GL11.GL_BLEND);
@@ -91,9 +102,13 @@ final class KimodoSkeletonTool extends FilmEditorTool {
                     var points = ghosts.points(sample.tick());
                     if (points == null) continue;
                     int color = sample.side() == KimodoGhostLayout.Side.BEFORE ? beforeColor : afterColor;
-                    drawPoints(stroke, view, points, parents, color, KimodoGhostLayout.opacity(color, sample.depth()));
+                    if (constraints != null && constraints.poses() && !constraints.strips().isEmpty()) {
+                        color = sample.tick() == controller.panel.getCursor(0F) ? KimodoConstraints.POSE : 0xb850e49b;
+                    }
+                    var frozen = constraints == null ? Set.<String>of() : constraints.frozen(sample.tick());
+                    drawPoints(stroke,view,points,parents,color,KimodoGhostLayout.opacity(color,sample.depth()),frozen);
                 }
-                drawPoints(stroke,view,current,parents,0xff33fff2,1F);
+                if (drawCurrent) drawPoints(stroke,view,current,parents,0xff33fff2,1F,currentFrozen);
                 BufferRenderer.drawWithGlobalProgram(builder.end());
             } finally {
                 RenderSystem.depthMask(write);
@@ -111,7 +126,11 @@ final class KimodoSkeletonTool extends FilmEditorTool {
         private final Replays replays;
         private final float tick;
 
-        GhostEntities(Replays replays, float tick) {
+        private final String authoredId;
+        private final boolean includeRoot;
+        GhostEntities(Replays replays, float tick, String authoredId, boolean includeRoot) {
+            this.includeRoot = includeRoot;
+            this.authoredId = authoredId;
             this.replays = replays;
             this.tick = tick;
         }
@@ -129,8 +148,8 @@ final class KimodoSkeletonTool extends FilmEditorTool {
             replay.keyframes.apply(tick, entity);
             replay.properties.apply(mchorse.bbs_mod.film.replays.tracks.TrackContext.frame(form, 0, null), tick, 1);
             if (form instanceof ModelForm model) {
-                var pose = KimodoMainPreview.sample(replay, tick);
-                var root = pose == null ? KimodoRootNodes.sample(replay, tick) : null;
+                var pose = id.equals(authoredId) ? null : KimodoMainPreview.sample(replay, tick);
+                var root = pose == null && (includeRoot || !id.equals(authoredId)) ? KimodoRootNodes.sample(replay, tick) : null;
                 if (pose != null || root != null) {
                     var merged = model.pose.get().copy();
                     if (pose != null) {
@@ -149,7 +168,11 @@ final class KimodoSkeletonTool extends FilmEditorTool {
     }
 
     static Map<String,Vector3f> ghostPoints(Replays replays, String selectedId, float tick) {
-        var entities = new GhostEntities(replays, tick);
+        return ghostPoints(replays,selectedId,tick,false,true);
+    }
+
+    static Map<String,Vector3f> ghostPoints(Replays replays, String selectedId, float tick, boolean authored, boolean includeRoot) {
+        var entities = new GhostEntities(replays, tick, authored ? selectedId : null, includeRoot);
         var selected = replays.getById(selectedId);
         if (selected == null) return Map.of();
         var entity = entities.get(selectedId);
@@ -215,7 +238,7 @@ final class KimodoSkeletonTool extends FilmEditorTool {
             return new Matrix4f(placement).mul(root).rotateY((float)java.lang.Math.PI);
         });
     }
-    private static void drawPoints(KimodoSkeletonStroke stroke,Matrix4f view,Map<String,Vector3f> points,Map<String,String> parents,int color,float alpha) {
+    private static void drawPoints(KimodoSkeletonStroke stroke,Matrix4f view,Map<String,Vector3f> points,Map<String,String> parents,int color,float alpha,Set<String> frozen) {
         if (alpha <= 0 || points.isEmpty()) return;
         float width = KimodoSettings.skeletonWidth.get();
         var start = new Vector3f();
@@ -226,13 +249,19 @@ final class KimodoSkeletonTool extends FilmEditorTool {
         for(var entry:parents.entrySet()) {
             if(entry.getValue()==null)continue;
             var a=points.get(entry.getKey());var c=points.get(entry.getValue());
-            if(a!=null && c!=null)stroke.line(view.transformPosition(a,start),view.transformPosition(c,end),width,r,g,b,alpha);
+            if(a==null || c==null)continue;
+            boolean locked = frozen.contains(entry.getKey());
+            stroke.line(view.transformPosition(a,start),view.transformPosition(c,end),width,
+                locked?.80F:r,locked?.53F:g,locked?1F:b,alpha);
         }
         if (!KimodoSettings.skeletonNodes.get()) return;
         float size = KimodoSettings.skeletonNodeSize.get();
         boolean fixed = KimodoSettings.skeletonNodesFixed.get();
         for(String bone:parents.keySet()) {
-            var point=points.get(bone);if(point!=null)stroke.node(view.transformPosition(point,start),size,fixed,r,g,b,alpha);
+            var point=points.get(bone);
+            boolean locked=frozen.contains(bone);
+            if(point!=null)stroke.node(view.transformPosition(point,start),size,fixed,
+                locked?.80F:r,locked?.53F:g,locked?1F:b,alpha);
         }
     }
 }

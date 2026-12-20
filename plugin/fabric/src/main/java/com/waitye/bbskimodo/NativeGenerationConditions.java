@@ -9,6 +9,15 @@ import mchorse.bbs_mod.forms.forms.ModelForm;
 
 /** Source curves are evaluated on the same endpoint-aligned grid used by native result binding. */
 final class NativeGenerationConditions {
+    static int frameIndex(double tick, double start, double end, int last) {
+        return (int)Math.floor((tick-start)/(end-start)*last+.5);
+    }
+
+    static boolean closerToFrame(double tick, double previous, double start, double end, int frame, int last) {
+        double center = start + (end - start) * frame / last;
+        return Math.abs(tick - center) < Math.abs(previous - center);
+    }
+
     static TreeMap<Integer, boolean[]> schedule(double start, double end,
             Collection<Double> poses, Collection<Double> roots, boolean usePoses, boolean useRoots) {
         double duration = (end - start) / 20D;
@@ -22,7 +31,7 @@ final class NativeGenerationConditions {
             if (!(kind == 0 ? usePoses : useRoots)) continue;
             for (double tick : kind == 0 ? poses : roots) {
                 if (!Double.isFinite(tick) || tick < start || tick > end) continue;
-                int frame = (int)Math.floor((tick - start) / (end - start) * last + .5);
+                int frame = frameIndex(tick,start,end,last);
                 result.computeIfAbsent(frame, unused -> new boolean[2])[kind] = true;
             }
         }
@@ -97,7 +106,7 @@ final class NativeGenerationConditions {
             boolean root = useRoots && roots.stream().anyMatch(t -> t.floatValue() == tick);
             if (!pose && !root) continue;
             JsonObject value = evaluated.get(tickIndices.get(tick)).getAsJsonObject().deepCopy();
-            value.addProperty("frame_index", (int)Math.floor((tick-start)/(end-start)*last+.5));
+            value.addProperty("frame_index", frameIndex(tick,start,end,last));
             value.addProperty("source_tick", tick);
             value.addProperty("pose",pose); value.addProperty("root",root);
             if(pose){var semantics=new JsonArray();mappedSemantics.forEach(semantics::add);value.add("pose_semantics",semantics);}
@@ -113,12 +122,11 @@ final class NativeGenerationConditions {
         if (!enabled) return result;
         for (double tick : values) {
             if (!Double.isFinite(tick) || tick < start || tick > end) continue;
-            int frame = (int)Math.floor((tick - start) / (end - start) * last + .5);
+            int frame = frameIndex(tick,start,end,last);
             boolean[] flags = schedule.get(frame);
             if (flags == null || !flags[kind]) continue;
-            double center = start + (end - start) * frame / last;
             result.merge(frame, tick, (oldValue, newValue) ->
-                Math.abs(newValue - center) < Math.abs(oldValue - center) ? newValue : oldValue);
+                closerToFrame(newValue, oldValue, start, end, frame, last) ? newValue : oldValue);
         }
         return result;
     }

@@ -152,7 +152,7 @@ public final class KimodoRootGizmoTool extends FilmEditorTool {
 
     @Override
     public void renderTool(WorldRenderContext context) {
-        if (!KimodoSettings.rootTrajectory.get()) return;
+        if (!KimodoSettings.rootTrajectory.get() && !KimodoSettings.constraintView.get()) return;
         Replay selected = selectedReplay();
         if (selected == null || !(selected instanceof KimodoReplayAccess)) return;
         replay = selected;
@@ -180,7 +180,10 @@ public final class KimodoRootGizmoTool extends FilmEditorTool {
     }
 
     private void drawTrajectory(BufferBuilder builder, Matrix4f matrix, net.minecraft.util.math.Vec3d camera) {
-        if (!KimodoSettings.rootTrajectory.get() || replay == null || basis == null) return;
+        if (replay == null || basis == null) return;
+        var view = KimodoControls.constraintView(replay);
+        boolean highlight = view != null && view.roots();
+        if (!highlight && !KimodoSettings.rootTrajectory.get()) return;
         var channel = ((KimodoReplayAccess) replay).kimodo$root();
         var keys = channel.getKeyframes();
         if (keys.isEmpty()) return;
@@ -194,15 +197,20 @@ public final class KimodoRootGizmoTool extends FilmEditorTool {
             if (sample == null) continue;
             Vector3f point = KimodoRootNodes.world(basis, sample.translate.x, sample.translate.z)
                 .sub((float) camera.x, (float) camera.y, (float) camera.z);
-            if (previous != null) line(builder, matrix, previous, point, .95F, .75F, .15F);
+            if (previous != null) {
+                if (highlight && view.contains(tick)) line(builder,matrix,previous,point,.34F,.67F,1F);
+                else if (KimodoSettings.rootTrajectory.get()) line(builder, matrix, previous, point, .95F, .75F, .15F);
+            }
             previous = point;
         }
         for (var frame : keys) {
             var point = KimodoRootNodes.world(basis, frame.getValue().translate.x, frame.getValue().translate.z)
                 .sub((float) camera.x, (float) camera.y, (float) camera.z);
+            boolean active = highlight && view.contains(frame.getTick());
+            if (!active && !KimodoSettings.rootTrajectory.get()) continue;
             float s = .045F;
-            line(builder, matrix, new Vector3f(point).add(-s, 0, 0), new Vector3f(point).add(s, 0, 0), 1F, .8F, .1F);
-            line(builder, matrix, new Vector3f(point).add(0, 0, -s), new Vector3f(point).add(0, 0, s), 1F, .8F, .1F);
+            line(builder, matrix, new Vector3f(point).add(-s, 0, 0), new Vector3f(point).add(s, 0, 0), active?.34F:1F, active?.67F:.8F, active?1F:.1F);
+            line(builder, matrix, new Vector3f(point).add(0, 0, -s), new Vector3f(point).add(0, 0, s), active?.34F:1F, active?.67F:.8F, active?1F:.1F);
         }
     }
 

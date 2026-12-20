@@ -42,6 +42,20 @@ class LimbFreezeTests(unittest.TestCase):
         for end in (clip["frames"][0],clip["frames"][-1]):
             for b in BONES: np.testing.assert_allclose(end["bones"][b]["q"],p["reference"][0 if end["tick"]==0 else -1]["bones"][b]["q"],atol=1e-7)
 
+    def test_java_float_grid_has_unique_ticks_and_closed_seams(self):
+        data = protection()
+        data["windows"]["left_arm"] = [[0., 12.1], [20., 40.]]
+        ticks = sorted(set(np.linspace(0., 40., 60)) | {12.1, 20.})
+        template = data["reference"][0]
+        data["reference"] = [dict(template, tick=float(t)) for t in ticks]
+        frames = [dict(template, tick=float(np.float32(t))) for t in ticks]
+        restored = restore_clip(dict(frames=frames), data)
+        actual = [f["tick"] for f in restored["frames"]]
+        boundaries = {t for ranges in data["windows"].values() for pair in ranges for t in pair}
+        expected = sorted(set(ticks) | boundaries)
+        np.testing.assert_array_equal(np.asarray(actual, dtype=np.float32), np.asarray(expected, dtype=np.float32))
+        self.assertTrue(boundaries.issubset(actual))
+
     def test_local_merge_fk_and_complete_chain_ownership(self):
         import torch
         from kimodo.skeleton import SOMASkeleton77, SOMASkeleton30

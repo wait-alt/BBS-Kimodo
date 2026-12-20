@@ -11,6 +11,7 @@ import mchorse.bbs_mod.api.client.events.BBSClientReadyEvent;
 public final class KimodoAddon implements BBSAddonMod {
     @Subscribe
     public void registerValueWidgets(mchorse.bbs_mod.api.client.events.RegisterValueWidgetsEvent event) {
+        event.register(KimodoCacheSettings.Mode.class, (value, ui) -> KimodoCacheSettings.widgets((KimodoCacheSettings.Mode)value));
         event.register(KimodoSupport.Homepage.class, (value, ui) -> KimodoSupport.widgets());
         event.register(KimodoProjectSettingsWidgets.ProjectRoot.class, KimodoProjectSettingsWidgets::projectRoot);
         event.register(KimodoProjectSettingsWidgets.PythonPath.class, KimodoProjectSettingsWidgets::pythonPath);
@@ -37,6 +38,8 @@ public final class KimodoAddon implements BBSAddonMod {
     @Subscribe
     public void registerRuntimePreview(BBSClientReadyEvent event) {
         KimodoMainPreview.register();
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STARTED.register(
+            client -> { if (KimodoSettings.preload.get()) KimodoCacheSettings.preload(); });
         KimodoRootGizmoTool.register();
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(
             client -> KimodoServiceLauncher.stopOwnedServices());

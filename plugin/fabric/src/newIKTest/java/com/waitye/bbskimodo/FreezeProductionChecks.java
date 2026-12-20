@@ -1,6 +1,8 @@
 package com.waitye.bbskimodo;
 
 import java.util.*;
+import mchorse.bbs_mod.ui.framework.elements.UIElement;
+import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.film.*;
 import mchorse.bbs_mod.film.replays.*;
 import mchorse.bbs_mod.film.replays.tracks.TrackId;
@@ -39,6 +41,10 @@ final class FreezeProductionChecks {
         var freeze=LimbFreeze.empty(40).selection(5.25,34.75,2,40).captureReference(replay,strip,film.getId(),true);
         freeze=freeze.selection(2.5,12.1,2,40).capture(replay,strip,film.getId(),List.of(LimbFreeze.Group.LEFT_ARM),false).selection(5.25,34.75,2,40);
         freeze.verify(replay,strip,film.getId());check(true,"actual mixed adopted/BBS source capture verifies");
+        var view = new KimodoConstraints.View(List.of(strip.withFreeze(freeze)),true,true);
+        check(view.frozen(5.25).contains("head") && view.frozen(34.75).contains("head"),"reference boundaries protected");
+        check(view.frozen(12.1F).contains("left_arm") && !view.frozen(12.1F).contains("head")
+            && view.frozen(13).isEmpty(),"fractional limb freeze endpoints match playback");
         var timeline=new KimodoTimelineModel();timeline.add(strip.withFreeze(freeze));access.kimodo$timeline(timeline);
         var history=new UndoManager<mchorse.bbs_mod.settings.values.core.ValueGroup>();
         var original=replay.properties.toData().copy();var prepared=new FormProperties("new");
@@ -80,6 +86,27 @@ final class FreezeProductionChecks {
         var timelineField=session.getClass().getDeclaredField("nativeTimeline");timelineField.setAccessible(true);
         check(((KimodoTimelineModel)timelineField.get(session)).selected().equals(Set.of(0)),"prompt editing retains timeline selection");
         prompt.unfocus(uiContext);
+        var indicesField = session.getClass().getDeclaredField("nativeGenerationIndices");
+        var startingField = session.getClass().getDeclaredField("bridgeStarting");
+        var taskField = session.getClass().getDeclaredField("task");
+        var stateField = GenerationTask.class.getDeclaredField("state");
+        var update = KimodoControls.class.getDeclaredMethod("handleNativeGenerationTask");
+        for (var field : List.of(indicesField,startingField,taskField,stateField)) field.setAccessible(true);
+        update.setAccessible(true);
+        var indices = (List<Integer>)indicesField.get(session);
+        var task = taskField.get(session);
+        var previousState = stateField.get(task);
+        try {
+            indices.add(0);
+            stateField.set(task,"failed");
+            startingField.setBoolean(session,true);
+            update.invoke(controls);
+            check(indices.equals(List.of(0)),"previous failure does not discard retry during Bridge startup");
+        } finally {
+            indices.clear();
+            stateField.set(task,previousState);
+            startingField.setBoolean(session,false);
+        }
         mchorse.bbs_mod.data.types.BaseType[] before={null};replay.preCallback((v,f)->before[0]=replay.toData().copy());
         replay.postCallback((v,f)->history.pushUndo(new ValueChangeUndo(replay.getPath(),before[0],replay.toData().copy()).noMerging()));
         for(String bone:MotionClip.BONES)prepared.put(TrackId.bone("",bone),LocalProtectionChecks.curve(1));
@@ -110,6 +137,42 @@ final class FreezeProductionChecks {
             .capture(replay,strip,film.getId(),EnumSet.complementOf(EnumSet.of(LimbFreeze.Group.ALL)),true);
         check(full.allFrozen(),"whole body local freeze has no editable channels");
         var fullStrip=new KimodoTimelineModel.PromptStrip(0,40,"walk");
+        var blank = new KimodoTimelineModel.PromptStrip(10,50,"walk");
+        var editor = new KimodoFreezePanel(replay,blank,film.getId(),v -> {},() -> {});
+        var partsField = KimodoFreezePanel.class.getDeclaredField("parts");
+        partsField.setAccessible(true);
+        var parts = (java.util.Map<LimbFreeze.Group,UIToggle>)partsField.get(editor);
+        for (int[] size : List.of(new int[]{240,180},new int[]{520,330})) {
+            editor.xy(0,0).w(size[0]).h(size[1]);
+            editor.resize();
+            var children = editor.content.getChildren();
+            var fields = ((UIElement)children.get(0)).area;
+            var statusArea = ((UIElement)children.get(1)).area;
+            var actions = ((UIElement)children.get(2)).area;
+            check(fields.h>0 && fields.y+fields.h<=statusArea.y && statusArea.y+statusArea.h<=actions.y
+                && actions.h>0 && actions.y+actions.h<=editor.area.h,"freeze footer stays visible");
+            for (var part : parts.values())
+                check(part.area.w>0 && part.area.x>=fields.x && part.area.x+part.area.w<=fields.x+fields.w,
+                    "limb toggles stay within scroll view");
+        }
+        var beginField = KimodoFreezePanel.class.getDeclaredField("begin");
+        beginField.setAccessible(true);
+        ((mchorse.bbs_mod.ui.framework.elements.input.UITrackpad)beginField.get(editor)).setValue(20);
+        var arm = parts.get(LimbFreeze.Group.LEFT_ARM);
+        arm.setValue(true);
+        arm.callback.accept(arm);
+        var edited = editor.selection(false);
+        check(edited.locks().get(0).source().equals("bbs-tracks"),"empty strip defaults to BBS tracks");
+        check(edited.locks().get(0).start()==10 && edited.locks().get(0).end()==40,
+            "absolute timeline range stored relative to strip");
+        var lockedEditor = new KimodoFreezePanel(replay,blank.withFreeze(edited),film.getId(),v -> {},() -> {});
+        check(lockedEditor.selection(false).equals(edited),"untouched partial lock survives save");
+        arm = ((java.util.Map<LimbFreeze.Group,UIToggle>)partsField.get(lockedEditor)).get(LimbFreeze.Group.LEFT_ARM);
+        check(arm.getValue() && arm.label.get().contains("*"),"partial freeze is visible and can be unticked");
+        arm.setValue(false);
+        arm.callback.accept(arm);
+        check(lockedEditor.selection(false)==null,"last unlock releases reference and strip restrictions");
+        check(editor.selection(true).editStart()==10,"regenerate retains the selected range");
         full=LimbFreeze.empty(40).captureReference(replay,fullStrip,film.getId(),true)
             .capture(replay,fullStrip,film.getId(),EnumSet.complementOf(EnumSet.of(LimbFreeze.Group.ALL)),true);
         timeline.replaceStrips(List.of(fullStrip.withFreeze(full)));access.kimodo$timeline(timeline);

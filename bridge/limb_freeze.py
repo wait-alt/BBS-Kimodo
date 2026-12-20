@@ -179,8 +179,15 @@ def restore_clip(clip, data):
     if data is None:
         return clip
     original = clip["frames"]
-    times = np.asarray(sorted(set(f["tick"] for f in original) | set(f["tick"] for f in data["reference"]) |
-                             {x for ranges in data["windows"].values() for r in ranges for x in r}))
+    # The BBS reader stores float ticks. Prefer exact mask boundaries when
+    # the model grid and an authored time round to the same BBS tick.
+    by_tick = {np.float32(f["tick"]): f["tick"] for f in data["reference"]}
+    by_tick.update((np.float32(f["tick"]), f["tick"]) for f in original)
+    for ranges in data["windows"].values():
+        for start, end in ranges:
+            by_tick[np.float32(start)] = start
+            by_tick[np.float32(end)] = end
+    times = np.asarray(sorted(by_tick.values()), dtype=float)
     generated, source = sample_frames(original, times), sample_frames(data["reference"], times)
     merged = {}
     for bone in BONES:

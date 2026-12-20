@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from star_bridge import ROOT, CONVERTER, COORDINATES, convert_npz, load_profile
 from inference_environment import MODEL, inspect_environment
+from inference_worker import Worker
 from model_assets import DEFAULT_DIRECTORY, configure_cache, inspect_assets
 from root_correction import correct_file, settings as correction_settings
 from path_constraints import validate_path, measure
@@ -108,6 +109,51 @@ class Jobs:
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kimodo")
         self.jobs = {}
         self.cancellations = {}
+        self.worker = Worker(stop_process)
+        self.preloading = False
+        self.stop_preload = threading.Event()
+        self.preload_error = ""
+
+    def worker_environment(self):
+        environment = dict(os.environ)
+        environment.update(PYTHONUNBUFFERED="1", PYTHONFAULTHANDLER="1", PYTHONUTF8="1")
+        if self.device == "cpu":
+            environment["CUDA_VISIBLE_DEVICES"] = ""
+        return environment
+
+    def cache_status(self):
+        with self.lock:
+            return dict(self.worker.status(), preloading=self.preloading, preload_error=self.preload_error)
+
+    def configure_cache(self, request):
+        with self.lock:
+            if self.preloading:
+                raise RuntimeError("Model preload is active")
+            if any(job["status"] in ("running", "queued", "cancelling") for job in self.jobs.values()):
+                raise RuntimeError("Inference is active")
+            if request.get("release") is True:
+                self.preload_error = ""
+                return self.worker.release()
+            self.worker.configure(request.get("mode"), request.get("minutes"), request.get("prompts"))
+            self.preload_error = ""
+            if request.get("preload") is True and self.worker.mode != "economy":
+                self.preloading = True
+                self.pool.submit(self.preload)
+            return dict(self.worker.status(), preloading=self.preloading)
+
+    def preload(self):
+        import tempfile
+        try:
+            with tempfile.TemporaryDirectory(prefix="kimodo-warm-") as folder:
+                self.worker.run(dict(model=self.model, directory=str(self.models_directory)),
+                                self.kimodo_root, self.worker_environment(), Path(folder),
+                                self.stop_preload, lambda: None)
+        except Exception as error:
+            with self.lock:
+                self.preload_error = str(error)[:400]
+        finally:
+            with self.lock:
+                self.preloading = False
 
     def submit(self, data):
         request = self.validate(data)
@@ -195,11 +241,13 @@ class Jobs:
             return {"log": stream.read(16384).decode("utf-8", errors="replace"), "truncated": size > 16384}
 
     def close(self):
+        self.stop_preload.set()
         with self.lock:
             for key, job in self.jobs.items():
                 if job["status"] in ("queued", "running", "cancelling"):
                     self.cancellations[key].set()
         self.pool.shutdown(wait=True)
+        self.worker.release()
 
     def generate(self, key, request):
         folder = self.directory / key
@@ -212,6 +260,7 @@ class Jobs:
                 if cancelled.is_set():
                     self.jobs[key].update(status="cancelled", phase="cancelled")
                     return
+                self.preload_error = ""
                 self.jobs[key].update(status="running", phase="starting", progress=None, log_path=str(folder / "inference.log"))
             command = [sys.executable, "-B", str(Path(__file__).with_name("generate_motion.py")), request["prompt"],
                        "--duration", str(request["duration"]),
@@ -241,36 +290,35 @@ class Jobs:
                 continuation_file = folder / "continuation.json"
                 continuation_file.write_text(json.dumps(request["continuation"]), encoding="utf-8")
                 command.extend(["--continuation", str(continuation_file)])
-            # Kimodo CLI auto-selects CUDA. CPU is explicitly requested via visibility here.
-            environment = dict(os.environ)
-            environment["PYTHONUNBUFFERED"] = "1"
-            environment["PYTHONFAULTHANDLER"] = "1"
-            if self.device == "cpu":
-                environment["CUDA_VISIBLE_DEVICES"] = ""
+            environment = self.worker_environment()
             with (folder / "inference.log").open("w", encoding="utf-8") as log, \
                     (folder / "inference.log").open("r", encoding="utf-8", errors="replace") as progress_log:
-                process = subprocess.Popen(command, cwd=self.kimodo_root, env=environment,
-                                           stdout=log, stderr=subprocess.STDOUT,
-                                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                deadline = time.monotonic() + 3600
-                while True:
-                    if cancelled.is_set():
-                        stop_process(process)
-                        if request["generation_options"] is not None:
-                            self.finalize_batch(key, request, folder, cancelled)
-                        else:
-                            self.update(key, status="cancelled", phase="cancelled")
-                        return
-                    if time.monotonic() >= deadline:
-                        stop_process(process)
-                        raise RuntimeError("Generation exceeded one hour; process stopped")
-                    try:
-                        code = process.wait(timeout=.25)
-                        self.poll_progress(key, progress_log)
-                        break
-                    except subprocess.TimeoutExpired:
-                        self.poll_progress(key, progress_log)
-                        continue
+                if self.worker.mode != "economy" and not self.worker.degraded:
+                    code = self.worker.run(command[3:], self.kimodo_root, environment, folder, cancelled,
+                                           lambda: self.poll_progress(key, progress_log))
+                else:
+                    process = subprocess.Popen(command, cwd=self.kimodo_root, env=environment,
+                                               stdout=log, stderr=subprocess.STDOUT,
+                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    deadline = time.monotonic() + 3600
+                    while True:
+                        if cancelled.is_set():
+                            stop_process(process)
+                            if request["generation_options"] is not None:
+                                self.finalize_batch(key, request, folder, cancelled)
+                            else:
+                                self.update(key, status="cancelled", phase="cancelled")
+                            return
+                        if time.monotonic() >= deadline:
+                            stop_process(process)
+                            raise RuntimeError("Generation exceeded one hour; process stopped")
+                        try:
+                            code = process.wait(timeout=.25)
+                            self.poll_progress(key, progress_log)
+                            break
+                        except subprocess.TimeoutExpired:
+                            self.poll_progress(key, progress_log)
+                            continue
             if request["generation_options"] is not None:
                 if code and not (folder / "candidates.json").is_file() and not cancelled.is_set():
                     raise RuntimeError(f"Kimodo exited with code {code} (0x{code & 0xffffffff:08X}); see {folder / 'inference.log'}")
@@ -425,6 +473,8 @@ class Handler(BaseHTTPRequestHandler):
                 health.update({key: self.jobs.assets[key] for key in (
                     "weights_ready", "weights_error", "models_directory", "hashes_checked")})
                 health["text_encoder_backend"] = self.jobs.assets.get("text_encoder_backend", "official")
+            health["capabilities"].append("inference_cache_v1")
+            health["cache"] = self.jobs.cache_status()
             self.reply(200, health)
             return
         if self.path.startswith("/jobs/"):
@@ -439,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         cancel = self.path.startswith("/jobs/") and self.path.endswith("/cancel")
-        if self.path != "/jobs" and not cancel:
+        if self.path not in ("/jobs", "/cache") and not cancel:
             self.reply(404, {"error": "Not found"})
             return
         try:
@@ -454,6 +504,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 4 * 1048576:
                 raise ValueError("Request body must be 1..4194304 bytes")
             request = json.loads(self.rfile.read(length))
+            if self.path == "/cache":
+                if not isinstance(request, dict):
+                    raise ValueError("Expected cache settings")
+                self.reply(200, self.jobs.configure_cache(request))
+                return
             self.reply(202, self.jobs.submit(request))
         except ReadinessError as error:
             self.reply(503, {"error": str(error)})
@@ -485,6 +540,9 @@ def main():
         print("Inference dependencies unavailable: " + environment["environment_error"], flush=True)
     Handler.jobs = Jobs(args.jobs_dir, args.model, args.device, args.kimodo_root, postprocess=not args.no_postprocess,
                         models_directory=args.models_dir, retarget_mode=args.retarget_mode)
+    Handler.jobs.worker.configure(os.environ.get("KIMODO_CACHE_MODE", "smart"),
+                                  int(os.environ.get("KIMODO_CACHE_MINUTES", "5")),
+                                  os.environ.get("KIMODO_CACHE_PROMPTS", "1") == "1")
     Handler.jobs.environment = environment
     Handler.jobs.assets = assets
     if not Handler.jobs.assets["weights_ready"]:

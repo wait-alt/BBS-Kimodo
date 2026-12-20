@@ -38,6 +38,8 @@ final class KimodoGhostCache {
     private Object undo;
     private float cursor;
     private int before, after;
+    private boolean authored, includeRoot;
+    private double start, end;
 
     void clear() {
         actor = null;
@@ -50,15 +52,24 @@ final class KimodoGhostCache {
 
     List<KimodoGhostLayout.Sample> update(Replays replays, Replay replay, Object currentUndo,
                                           float playhead, int beforeCount, int afterCount) {
+        return update(replays,replay,currentUndo,playhead,beforeCount,afterCount,false,true,0,0);
+    }
+
+    List<KimodoGhostLayout.Sample> update(Replays replays, Replay replay, Object currentUndo,
+            float playhead, int beforeCount, int afterCount, boolean rawPose, boolean useRoot, double from, double to) {
         Changes source = CHANGES.computeIfAbsent(replays, Changes::new);
         // Undo/redo can restore a snapshot via fromData without posting any change events.
-        boolean changed = actor != replay || changes != source || revision != source.revision
+        boolean changed = authored != rawPose || includeRoot != useRoot || start != from || end != to || actor != replay || changes != source || revision != source.revision
             || undo != currentUndo || previewRevision != KimodoMainPreview.revision();
         if (changed) {
             clear();
             for (float tick : KimodoSkeletonTool.ghostTicks(replay)) {
-                if (Float.isFinite(tick)) ticks.add(tick);
+                if (Float.isFinite(tick) && (!rawPose || tick >= from && tick <= to)) ticks.add(tick);
             }
+            authored = rawPose;
+            includeRoot = useRoot;
+            start = from;
+            end = to;
             actor = replay;
             changes = source;
             revision = source.revision;
@@ -67,6 +78,14 @@ final class KimodoGhostCache {
         }
         if (changed || cursor != playhead || before != beforeCount || after != afterCount) {
             samples = KimodoGhostLayout.nearby(ticks, playhead, beforeCount, afterCount);
+            if (rawPose) {
+                Float exact = ticks.ceiling(playhead-.001F);
+                if (exact != null && Math.abs(exact-playhead)<=.001F) {
+                    var ordered = new java.util.ArrayList<>(samples);
+                    ordered.add(0,new KimodoGhostLayout.Sample(exact,KimodoGhostLayout.Side.BEFORE,0));
+                    samples = List.copyOf(ordered);
+                }
+            }
             cursor = playhead;
             before = beforeCount;
             after = afterCount;
@@ -74,7 +93,7 @@ final class KimodoGhostCache {
         // Always start with the closest missing pose. A moving playhead may reorder the window.
         for (var sample : samples) {
             if (poses.containsKey(sample.tick())) continue;
-            poses.put(sample.tick(), KimodoSkeletonTool.ghostPoints(replays, replay.getId(), sample.tick()));
+            poses.put(sample.tick(), KimodoSkeletonTool.ghostPoints(replays, replay.getId(), sample.tick(),rawPose,useRoot));
             break;
         }
         return samples;
