@@ -4,17 +4,33 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
 import java.nio.file.*;
 import java.util.*;
+import mchorse.bbs_mod.BBSMod;
 import mchorse.bbs_mod.BBSModClient;
 import mchorse.bbs_mod.forms.forms.ModelForm;
+import mchorse.bbs_mod.resources.Link;
 import mchorse.bbs_mod.cubic.data.model.Model;
 
 /** Independent user profiles; adopted motion always carries its own immutable profile snapshot. */
 public final class RigProfiles {
+    private static final String MODEL_PROFILE="kimodo-rig-profile.json";
     private static final Map<String,Optional<RigProfile>> CACHE=new LinkedHashMap<>(32,.75F,true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String,Optional<RigProfile>> e){return size()>128;}
     };
     static Path directory(){return net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("bbs-kimodo/rig-profiles");}
-    static Path path(String model){return directory().resolve(RigProfile.sha(model)+".json");}
+    private static Path legacyPath(String model){return directory().resolve(RigProfile.sha(model)+".json");}
+    private static Path modelDirectory(String model){
+        if(model==null||model.isBlank()||model.length()>1024)return null;
+        try{
+            Path key=Path.of(model.replace('/',java.io.File.separatorChar));
+            if(key.isAbsolute()||key.getNameCount()==0)return null;
+            for(Path part:key)if(part.toString().isBlank()||part.toString().equals(".")||part.toString().equals(".."))return null;
+            var folder=BBSMod.getProvider().getFile(Link.assets("models/"+model));
+            if(folder==null||!folder.isDirectory())return null;
+            return folder.toPath().toAbsolutePath().normalize();
+        }catch(RuntimeException invalidPath){return null;}
+    }
+    private static Path modelProfilePath(String model){var folder=modelDirectory(model);return folder==null?null:folder.resolve(MODEL_PROFILE);}
+    static Path path(String model){var modelPath=modelProfilePath(model);return modelPath==null?legacyPath(model):modelPath;}
     static synchronized RigProfile read(String model) {
         if(model==null||model.isBlank())return null;
         var cached=CACHE.get(model);if(cached!=null)return cached.orElse(null);
@@ -22,15 +38,24 @@ public final class RigProfiles {
     }
     static synchronized void invalidate(String model){CACHE.remove(model);}
     private static RigProfile readDisk(String model) {
-        var path=path(model);if(!Files.isRegularFile(path))return null;
-        try{if(Files.size(path)>2*1024*1024)throw new IllegalArgumentException("Profile 超过 2 MiB");return RigProfile.parse(JsonParser.parseString(Files.readString(path)).getAsJsonObject());}
+        var modelPath=modelProfilePath(model);
+        var path=modelPath!=null&&Files.isRegularFile(modelPath)?modelPath:legacyPath(model);
+        if(!Files.isRegularFile(path))return null;
+        try{
+            if(Files.size(path)>2*1024*1024)throw new IllegalArgumentException("Profile 超过 2 MiB");
+            var profile=RigProfile.parse(JsonParser.parseString(Files.readString(path)).getAsJsonObject());
+            if(modelPath!=null&&path.equals(modelPath))return profile.forModel(model);
+            if(!profile.model().equals(model))throw new IllegalArgumentException("Profile 绑定的模型 ID 不匹配");
+            return profile;
+        }
         catch(java.io.IOException e){throw new IllegalArgumentException("无法读取骨架适配",e);}
     }
     static void save(RigProfile profile) {
         profile.requireComplete();var instance=BBSModClient.getModels().getModel(profile.model());
         if(instance==null)throw new IllegalArgumentException("模型未加载");RigModelAdapter.verify(profile,profile.model(),instance.model);
-        try{Files.createDirectories(directory());Path temp=Files.createTempFile(directory(),"profile-",".tmp");
-            try{Files.writeString(temp,profile.toJson().toString());try{Files.move(temp,path(profile.model()),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException e){Files.move(temp,path(profile.model()),StandardCopyOption.REPLACE_EXISTING);}}
+        Path destination=path(profile.model());Path parent=destination.getParent();
+        try{Files.createDirectories(parent);Path temp=Files.createTempFile(parent,"profile-",".tmp");
+            try{Files.writeString(temp,profile.toJson().toString());try{Files.move(temp,destination,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException e){Files.move(temp,destination,StandardCopyOption.REPLACE_EXISTING);}}
             finally{Files.deleteIfExists(temp);}
         }catch(java.io.IOException e){throw new IllegalArgumentException("无法保存骨架适配",e);}
         invalidate(profile.model());

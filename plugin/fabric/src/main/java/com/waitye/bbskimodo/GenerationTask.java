@@ -109,11 +109,6 @@ public final class GenerationTask {
         if (client == null || id.isEmpty()) return CompletableFuture.completedFuture("No generation task");
         return client.log(id);
     }
-    public synchronized CompletableFuture<java.net.URI> contactReport() {
-        if (client == null || !state.equals("complete"))
-            return CompletableFuture.failedFuture(new IllegalStateException("Contact report unavailable; update the bridge or inspect the task log"));
-        return client.contactReport(id);
-    }
     private void receive(CompletableFuture<MotionServiceClient.Job> request, boolean submission) {
         inFlight = true;
         request.whenComplete((job, failure) -> {

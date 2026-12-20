@@ -4,7 +4,13 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
 const url = process.env.STUDIO_TEST_URL || "http://127.0.0.1:18091";
-const output = path.resolve("../runtime/studio-validation/browser");
+const output = path.resolve(
+  process.env.STUDIO_TEST_OUTPUT || "../runtime/studio-validation/browser",
+);
+const skipGeneration = process.argv.includes("--skip-generation");
+if (skipGeneration && process.argv.includes("--generate")) {
+  throw new Error("--generate and --skip-generation cannot be used together");
+}
 fs.mkdirSync(output, { recursive: true });
 const browser = await chromium.launch({
   executablePath:
@@ -24,6 +30,19 @@ try {
   });
   await page.goto(url);
   await page.getByRole("button", { name: "生成动作", exact: true }).waitFor();
+  const loadedModule = async (name) =>
+    page.evaluate((fragment) =>
+      performance
+        .getEntriesByType("resource")
+        .some((entry) => entry.name.includes(fragment)),
+    name);
+  await page.waitForTimeout(300);
+  assert.equal(await loadedModule("LegacyWorkspace"), false);
+  assert.equal(await loadedModule("RigEditor"), false);
+  await page.getByRole("button", { name: "完整旧版 Kimodo" }).click();
+  await page.getByText("完整保留旧版编辑器", { exact: true }).waitFor();
+  assert.equal(await loadedModule("LegacyWorkspace"), true);
+  await page.getByRole("button", { name: "Studio 编辑工作区" }).click();
   await page
     .waitForResponse((response) => response.url().endsWith("/api/skin"), {
       timeout: 30000,
@@ -32,7 +51,8 @@ try {
   await page.waitForTimeout(2000);
   await page.screenshot({ path: path.join(output, "01-workspace.png") });
   const fixture = path.resolve(
-    "../runtime/editor-exports/c9acfc843ed34b9dba2d9c1f46ad308c/motion.npz",
+    process.env.STUDIO_TEST_FIXTURE ||
+      "../runtime/editor-exports/c9acfc843ed34b9dba2d9c1f46ad308c/motion.npz",
   );
   await page.locator("input[type=file]").first().setInputFiles(fixture);
   await page
@@ -151,10 +171,14 @@ try {
       buffer: Buffer.from(JSON.stringify(model)),
     });
   await page.getByText(/模型已导入。/).waitFor();
+  await page.getByRole("button", { name: "骨架适配", exact: true }).click();
+  await page.getByRole("heading", { name: "骨架适配" }).waitFor();
+  assert.equal(await loadedModule("RigEditor"), true);
+  await page.getByRole("button", { name: "关闭骨架适配" }).click();
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(output, "03-model-reference.png") });
   await page.locator(".scene-item").first().click();
-  if (!process.argv.includes("--generate")) {
+  if (!process.argv.includes("--generate") && !skipGeneration) {
     const generated = page
       .locator(".motion-card")
       .filter({ hasText: "A person waves their right hand." });

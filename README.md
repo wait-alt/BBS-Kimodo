@@ -8,10 +8,17 @@
 
 - 在 BBS 回放属性的独立 Kimodo 页面编辑提示词条带、全身关键帧条件和根轨迹条件。
 - 本地启动或复用 Kimodo Bridge，生成候选动作，在游戏中预览、选择和写回。
-- 从 BBS 回放采样、导入与编辑动作，并支持动态骨架适配、动作冻结、接触诊断和 Studio 工作流。
-- 保留 Java 与 Python 自动化测试。
+- 从 BBS 回放采样、导入与编辑动作，支持骨架适配、动作冻结和 Studio 工作流。
+- 骨架适配器和回放时间轴会标出映射的骨骼。可分别调整当前帧前后的全身关键帧残影数量和颜色。
+- 在「BBS 设置 → Kimodo → 支持作者」查看[爱发电公开赞助名单](https://ifdian.net/a/waitYE?tab=sponsor)。名单可见时，插件每 30 秒在后台向爱发电请求一次公开数据。刷新失败时会提示并保留本次游戏中上次加载的名单。
 
 功能和兼容性以仓库源码及当前发布说明为准。该项目是社区扩展，和 BBS、Fabric、NVIDIA Kimodo 项目没有官方隶属关系。
+
+## 分享自定义骨架适配
+
+在骨架适配器中选择模型、完成映射并点击「校验并保存适配」。对于有本地模型目录的角色，插件将 `kimodo-rig-profile.json` 保存到 `config/bbs/assets/models/<模型目录>/`，与模型的 `config.json` 放在一起。分享模型时可一并附带该文件。
+
+加载时优先读取模型目录中的配置，找不到文件时再读取 `config/bbs-kimodo/rig-profiles/` 中的旧配置。模型骨架结构变化后，请重新校验映射。
 
 ## 获取 Star 骨架配置
 
@@ -40,7 +47,11 @@ cd plugin
 
 ## 准备 Python 推理环境
 
-仓库提供 `tools/setup_inference.ps1` 和 `bridge/requirements.txt` 作为环境准备入口。运行时需要兼容的 Python、PyTorch、Kimodo 依赖和经授权获取的模型权重。具体硬件后端取决于本地 Python/PyTorch 与设备驱动配置。
+在仓库根目录运行以下命令，使用 Windows 64 位 Python 3.10–3.13 创建推理环境。安装脚本使用 PyTorch 2.7.1 + CUDA 12.8，面向 RTX 30、40 和 50 系列。环境检查会核对显卡计算能力与 PyTorch 支持的架构。使用本地 NF4 编码器时，在命令末尾加上 `-LocalNF4`。
+
+```powershell
+.\tools\setup_inference.ps1 -BasePython "<本地 Python 可执行文件>"
+```
 
 启动 Bridge：
 
@@ -48,7 +59,7 @@ cd plugin
 .\bridge\start_bridge.ps1 -Python "<本地 Python 可执行文件>" -KimodoRoot "<本仓库路径>\kimodo-main" -ModelsDir "<本地模型目录>"
 ```
 
-Fabric 插件的 BBS 设置中也需要把 Kimodo 工程目录配置为本仓库路径。插件会使用该目录中的 `bridge/`、`kimodo-main/` 和本地 Python/模型环境。
+在 BBS 设置中将「Kimodo 工程目录」指向仓库根目录，点击「快速检测」核对目录结构。检测项包括 Studio 构建产物，构建方法见下文。点击 Python 路径旁的「自动匹配」可查找工程内的解释器。插件会根据工程目录定位动作结果文件。
 
 ## 构建 Studio
 

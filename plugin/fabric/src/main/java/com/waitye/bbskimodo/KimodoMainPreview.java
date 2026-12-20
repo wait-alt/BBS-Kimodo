@@ -15,6 +15,9 @@ import mchorse.bbs_mod.utils.pose.Pose;
 final class KimodoMainPreview {
     private static final List<State> STATES = new ArrayList<>();
     private static boolean registered;
+    // Temporary previews can change without a film edit.
+    private static long previewRevision;
+    static long revision() { return previewRevision; }
     private record CandidatePreview(String stripId,String jobId,int selected,MotionClip clip,double start,double end,
                                     LimbFreeze freeze,String sourceStamp,long[] nextCheck) {}
     private static final Map<Replay,CandidatePreview> CANDIDATES=new IdentityHashMap<>();
@@ -22,9 +25,10 @@ final class KimodoMainPreview {
         var batch=strip.pending();
         CANDIDATES.put(replay,new CandidatePreview(strip.id(),batch.jobId(),batch.selected(),clip,strip.startTick(),strip.endTick(),
             strip.freeze(),MotionRange.stamp(replay,(int)strip.startTick(),(int)strip.endTick()),new long[]{0}));
+        previewRevision++;
     }
     static void closeCandidate(Replay replay) {
-        CANDIDATES.remove(replay);
+        if (CANDIDATES.remove(replay) != null) previewRevision++;
         if(replay!=null && replay.form.get() instanceof ModelForm form){form.bumpPoseVersion();var model=mchorse.bbs_mod.BBSModClient.getModels().getModel(form.model.get());if(model!=null)model.clearChannels();}
     }
     static void retainCandidate(Replay replay,String stripId) {
@@ -96,6 +100,7 @@ final class KimodoMainPreview {
         STATES.removeIf(s -> !s.stored && s.entities == entities && s.replay == replay);
         Object token = new Object();
         STATES.add(0,new State(token, replay, clip, start, entities, clock, enabled));
+        previewRevision++;
         return token;
     }
     static boolean contains(Object token) { return token != null && STATES.stream().anyMatch(s -> s.token == token); }
@@ -104,18 +109,24 @@ final class KimodoMainPreview {
         Object token = new Object();
         var state=new State(token,replay,clip,start,entities,clock,range); state.stored=true;
         STATES.add(state);
+        previewRevision++;
         return token;
     }
     static boolean isBoundTo(Object token, Map<String,IEntity> entities) {
         return token != null && STATES.stream().anyMatch(s -> s.token == token && s.entities == entities);
     }
     static void close(Object token) {
-        if (token != null) STATES.removeIf(s -> s.token == token);
+        if (token != null && STATES.removeIf(s -> s.token == token)) previewRevision++;
     }
     static boolean isActive(Object token) { return token != null && STATES.stream().anyMatch(s -> s.token == token && s.enabled); }
     static boolean isActive(Replay replay) { return STATES.stream().anyMatch(s -> s.replay == replay && s.enabled); }
-    static void toggle(Replay replay) { for (State s : STATES) if (s.replay == replay) s.enabled = !s.enabled; }
-    static void discard(Replay replay) { STATES.removeIf(s -> s.replay == replay); }
+    static void toggle(Replay replay) {
+        for (State state : STATES) if (state.replay == replay) {
+            state.enabled = !state.enabled;
+            previewRevision++;
+        }
+    }
+    static void discard(Replay replay) { if (STATES.removeIf(s -> s.replay == replay)) previewRevision++; }
     static boolean matches(Map<String, IEntity> expected, Map<String, IEntity> context, String id,
                            IEntity entity, ModelForm form) {
         return expected == context && expected.get(id) == entity && entity != null && entity.getForm() == form;
@@ -151,12 +162,13 @@ final class KimodoMainPreview {
         var replay=context.replay;
         var clock=ROOT_CLOCKS.get(context.entities);
         if(clock!=null && replay instanceof KimodoReplayAccess && matches(context.entities,context.entities,replay.getId(),entity,form)) {
+            var root=KimodoRootNodes.sample(replay,clock.apply(transition));
+            if(root==null) return;
             try {var profile=RigProfiles.configured(form);if(profile!=null)RigModelAdapter.verify(profile,form.model.get(),model.model);}
             catch(IllegalArgumentException invalid){return;}
-            var root=KimodoRootNodes.sample(replay,clock.apply(transition));
             String name=RigProfiles.rootName(form);
             var bone=model.model.getRigBones().stream().filter(b->b.getBoneName().equals(name)).findFirst().orElse(null);
-            if(root!=null && bone!=null) {
+            if(bone!=null) {
                 var t=bone.getBoneTransform().translate;
                 var restTranslation=bone instanceof mchorse.bbs_mod.cubic.data.model.ModelGroup group?group.initial.translate:new org.joml.Vector3f();
                 t.x=restTranslation.x+root.translate.x;t.z=restTranslation.z+root.translate.z;

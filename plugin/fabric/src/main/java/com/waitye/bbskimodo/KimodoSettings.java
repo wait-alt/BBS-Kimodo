@@ -9,17 +9,22 @@ import mchorse.bbs_mod.settings.values.ui.ValueKeyframeStyle;
 import mchorse.bbs_mod.utils.colors.Color;
 import mchorse.bbs_mod.utils.keyframes.KeyframeShape;
 import mchorse.bbs_mod.utils.keyframes.KeyframeStyle;
+import mchorse.bbs_mod.ui.utils.icons.Icons;
 
 /** Persistent BBS settings. Panel defaults are read once per film session. */
 final class KimodoSettings {
     static final ValueString editorEndpoint = new ValueString("editor_endpoint", "http://127.0.0.1:8768");
     static final ValueString bridgeEndpoint = new ValueString("bridge_endpoint", "http://127.0.0.1:8765");
-    static final ValueString projectRoot = new ValueString("project_root", System.getProperty("user.dir", "."));
-    static final ValueString pythonPath = new ValueString("python_path", "");
-    static final ValueString motionFile = new ValueString("motion_file", "");
+    static final KimodoProjectSettingsWidgets.ProjectRoot projectRoot =
+        new KimodoProjectSettingsWidgets.ProjectRoot(System.getProperty("user.dir", "."));
+    static final KimodoProjectSettingsWidgets.PythonPath pythonPath = new KimodoProjectSettingsWidgets.PythonPath("");
     static final ValueInt editorWebPort = new ValueInt("editor_web_port",18090,1024,65535);
     static final ValueBoolean skeleton = new ValueBoolean("skeleton",true);
     static final ValueBoolean skeletonGhosts = new ValueBoolean("skeleton_ghosts",false);
+    static final ValueInt skeletonGhostBeforeCount = new ValueInt("skeleton_ghost_before_count",2,0,10);
+    static final ValueInt skeletonGhostAfterCount = new ValueInt("skeleton_ghost_after_count",2,0,10);
+    static final ValueInt skeletonGhostBeforeColor = new ValueInt("skeleton_ghost_before_color",mchorse.bbs_mod.utils.colors.Colors.NEGATIVE | mchorse.bbs_mod.utils.colors.Colors.A75).colorAlpha();
+    static final ValueInt skeletonGhostAfterColor = new ValueInt("skeleton_ghost_after_color",mchorse.bbs_mod.utils.colors.Colors.POSITIVE | mchorse.bbs_mod.utils.colors.Colors.A75).colorAlpha();
     static final ValueFloat skeletonWidth = new ValueFloat("skeleton_width",2F,1F,8F);
     static final ValueBoolean skeletonNodes = new ValueBoolean("skeleton_nodes",true);
     static final ValueBoolean skeletonNodesFixed = new ValueBoolean("skeleton_nodes_fixed",true);
@@ -55,19 +60,20 @@ final class KimodoSettings {
     }
     static KeyframeStyle style() { return keyframeStyle.get().copy(); }
     static void register(SettingsBuilder builder) {
-        builder.category("connection");
+        builder.category("connection", Icons.SERVER);
         builder.register(editorEndpoint).register(bridgeEndpoint).register(projectRoot).register(pythonPath).register(editorWebPort);
-        builder.category("files");
-        builder.register(motionFile);
-        builder.category("generation");
+        builder.category("generation", Icons.PROCESSOR);
         builder.register(nativePoseConditions).register(nativeRootConditions);
-        builder.category("import");
+        builder.category("import", Icons.DOWNLOAD);
         builder.register(returnTicks).register(bakeInterval).register(originalSampling)
             .register(clearMappedKeys).register(keepEndReset).register(disableIK)
             .register(followSourceRange).register(preserveFullBodyStyle).register(fillMissingFullBodyKeys);
-        builder.category("appearance");
-        builder.register(rootGizmo).register(rootTrajectory).register(skeleton).register(skeletonGhosts).register(skeletonWidth).register(skeletonNodes).register(skeletonNodesFixed).register(skeletonNodeSize).register(keyframeStyle);
-        builder.category("support");
+        builder.category("appearance", Icons.SETTINGS);
+        builder.register(rootGizmo).register(rootTrajectory).register(skeleton).register(skeletonGhosts)
+            .register(skeletonGhostBeforeCount).register(skeletonGhostBeforeColor)
+            .register(skeletonGhostAfterCount).register(skeletonGhostAfterColor)
+            .register(skeletonWidth).register(skeletonNodes).register(skeletonNodesFixed).register(skeletonNodeSize).register(keyframeStyle);
+        builder.category("support", Icons.HEART);
         builder.register(new KimodoSupport.Homepage());
     }
 }

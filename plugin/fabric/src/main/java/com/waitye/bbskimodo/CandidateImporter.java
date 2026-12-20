@@ -40,8 +40,7 @@ final class CandidateImporter {
                 } catch(Exception failure) { error=MotionServiceClient.errorMessage(failure); }
             }
             if(motion.isBlank() && error.isBlank()) error=MotionServiceClient.string(entry,"status");
-            String diagnostics=entry.has("contact_summary")?entry.get("contact_summary").toString():MotionServiceClient.string(entry,"diagnostics_error");
-            result.add(new CandidateBatch.Candidate(id,seed,motion,error,diagnostics));
+            result.add(new CandidateBatch.Candidate(id,seed,motion,error));
         }
         return new Result(value.get("profile_sha256").getAsString(),List.copyOf(result));
     }

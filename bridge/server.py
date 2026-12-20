@@ -20,8 +20,6 @@ from uuid import uuid4
 from star_bridge import ROOT, CONVERTER, COORDINATES, convert_npz, load_profile
 from inference_environment import MODEL, inspect_environment
 from model_assets import DEFAULT_DIRECTORY, configure_cache, inspect_assets
-from contact_diagnostics import diagnose
-from contact_report import summary as contact_summary
 from root_correction import correct_file, settings as correction_settings
 from path_constraints import validate_path, measure
 from prompt_timeline import validate_segments
@@ -196,13 +194,6 @@ class Jobs:
             stream.seek(max(0, size - 16384))
             return {"log": stream.read(16384).decode("utf-8", errors="replace"), "truncated": size > 16384}
 
-    def contact_report(self, key):
-        job = self.get(key)
-        if job is None or job["status"] != "complete" or job.get("diagnostics_status") != "complete":
-            return None
-        path = self.directory / key / "star_motion.contacts.html"
-        return path.read_text(encoding="utf-8") if path.is_file() else None
-
     def close(self):
         with self.lock:
             for key, job in self.jobs.items():
@@ -344,27 +335,8 @@ class Jobs:
                 correction_result.update(root_correction_status="unavailable", root_correction_error=str(error))
             with (folder / "inference.log").open("a", encoding="utf-8") as log:
                 log.write("\nRoot correction: " + str(correction_result) + "\n")
-        self.stage(key, "contact_diagnostics", candidate, candidates)
-        diagnostics = {}
-        try:
-            report_path = folder / "star_motion.contacts.json"
-            report = diagnose(folder / "motion.npz", folder / "star_motion.json", report_path)
-            if request["root_correction"]:
-                diagnose(folder / "motion.npz", folder / "star_motion.original.json", folder / "star_motion.original.contacts.json")
-            diagnostics = {"diagnostics_status": "complete", "contact_summary": contact_summary(report),
-                           "contact_report_path": str(report_path.with_suffix('.html')),
-                           **({"contact_report_url": f"/jobs/{key}/contact-report"} if folder == self.directory / key else {})}
-            note = "Contact diagnostics (read only): " + str(report_path.with_suffix('.html'))
-            if not report["label_info"]["available"]:
-                note += "\nContact labels missing; support is unknown."
-        except Exception as error:
-            # Diagnostics must never discard a successfully converted motion.
-            diagnostics = {"diagnostics_status": "unavailable", "diagnostics_error": str(error)}
-            note = "Contact diagnostics unavailable (motion preserved): " + str(error)
-        with (folder / "inference.log").open("a", encoding="utf-8") as log:
-            log.write("\n" + note + "\n")
         return dict(frames=len(clip["frames"]), motion_path=str(folder / "star_motion.json"),
-                    retarget=clip.get("retarget", {}), **diagnostics, **correction_result, **path_result)
+                    retarget=clip.get("retarget", {}), **correction_result, **path_result)
 
     def finalize_batch(self, key, request, folder, cancelled):
         source = folder / "candidates.json"
@@ -436,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
                              "retarget_modes": ["auto", "rotations", "positions"],
                              "bridge_path": str(Path(__file__).resolve()),
                              "torch_installed": importlib.util.find_spec("torch") is not None,
-                             "inference_verified": False, "capabilities": ["cancel", "log", "request_id", "progress", "measured_progress_v1", "contact_report", "root_correction", "path_constraints", "timed_prompts", "motion_continuation", "native_conditions", "continuation_transition", "transition_diagnostics"],
+                             "inference_verified": False, "capabilities": ["cancel", "log", "request_id", "progress", "measured_progress_v1", "root_correction", "path_constraints", "timed_prompts", "motion_continuation", "native_conditions", "continuation_transition"],
                              "kimodo_source_present": (self.jobs.kimodo_root / "kimodo/scripts/generate.py").is_file(),
                              "model": self.jobs.model, "postprocess_enabled": self.jobs.postprocess}
             health["capabilities"].extend(["generation_options_v1", "multi_candidates_v1", "whole_sequence_postprocess", "local_channel_protection", "target_profile_contract_v1", "soma77_joint_tracks_v1", "local_freeze_merge_v2", "native_full_body_rotations_v1"])
@@ -456,23 +428,6 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, health)
             return
         if self.path.startswith("/jobs/"):
-            if self.path.endswith("/contact-report"):
-                document = self.jobs.contact_report(self.path[len("/jobs/"):-len("/contact-report")])
-                if document is None:
-                    self.reply(404, {"error": "Contact report unavailable"})
-                    return
-                body = document.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                try:
-                    self.wfile.write(body)
-                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-                    return
-                return
             if self.path.endswith("/log"):
                 result = self.jobs.log(self.path[len("/jobs/"):-len("/log")])
                 self.reply(200 if result is not None else 404, result if result is not None else {"error": "Unknown job"})

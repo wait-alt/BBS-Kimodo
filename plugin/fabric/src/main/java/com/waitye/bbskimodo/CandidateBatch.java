@@ -6,10 +6,9 @@ import java.util.*;
 /** Only the pending batch travels with the film. Motion payloads never depend on job directories. */
 public record CandidateBatch(String jobId, String profileHash, String sourceHash, String rootHash, String stripId, String film, String actor,
                              double start, double end, GenerationOptions options, List<Candidate> candidates, int selected) {
-    public record Candidate(String id, int seed, String motion, String error, String diagnostics) {
-        public Candidate(String id,int seed,String motion,String error) { this(id,seed,motion,error,""); }
+    public record Candidate(String id, int seed, String motion, String error) {
         public Candidate {
-            if(id==null || !id.matches("candidate-\\d{2}") || seed<0 || motion==null || error==null || diagnostics==null)
+            if(id==null || !id.matches("candidate-\\d{2}") || seed<0 || motion==null || error==null)
                 throw new IllegalArgumentException("Invalid candidate");
         }
         public boolean usable() { return !motion.isBlank(); }
@@ -67,13 +66,13 @@ public record CandidateBatch(String jobId, String profileHash, String sourceHash
         value.addProperty("root_sha256",rootHash);value.addProperty("strip_id",stripId);
         value.addProperty("film_id",film);value.addProperty("actor_id",actor);value.addProperty("start_tick",start);value.addProperty("end_tick",end);
         value.add("options",options.stored());value.addProperty("selected",selected);
-        var array=new JsonArray();for(var c:candidates) {var item=new JsonObject();item.addProperty("id",c.id());item.addProperty("seed",c.seed());item.addProperty("motion",c.motion());item.addProperty("error",c.error());item.addProperty("diagnostics",c.diagnostics());array.add(item);}
+        var array=new JsonArray();for(var c:candidates) {var item=new JsonObject();item.addProperty("id",c.id());item.addProperty("seed",c.seed());item.addProperty("motion",c.motion());item.addProperty("error",c.error());array.add(item);}
         value.add("candidates",array);return value;
     }
     public static CandidateBatch parse(JsonObject value) {
         if(!"bbs-kimodo-candidate-batch/1".equals(MotionServiceClient.string(value,"schema"))) throw new IllegalArgumentException("Unknown candidate batch schema");
         var candidates=new ArrayList<Candidate>();for(var raw:value.getAsJsonArray("candidates")) {
-            var c=raw.getAsJsonObject(); candidates.add(new Candidate(c.get("id").getAsString(),integer(c,"seed"),c.get("motion").getAsString(),c.get("error").getAsString(),MotionServiceClient.string(c,"diagnostics")));
+            var c=raw.getAsJsonObject(); candidates.add(new Candidate(c.get("id").getAsString(),integer(c,"seed"),c.get("motion").getAsString(),c.get("error").getAsString()));
         }
         return new CandidateBatch(value.get("job_id").getAsString(),value.get("profile_sha256").getAsString(),value.get("source_sha256").getAsString(),value.get("root_sha256").getAsString(),value.get("strip_id").getAsString(),
             value.get("film_id").getAsString(),value.get("actor_id").getAsString(),value.get("start_tick").getAsDouble(),value.get("end_tick").getAsDouble(),

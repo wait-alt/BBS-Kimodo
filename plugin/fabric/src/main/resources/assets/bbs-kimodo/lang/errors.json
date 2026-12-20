@@ -57,7 +57,6 @@
   "New IK session busy: dragging": "error.newik_dragging",
   "New IK session busy: selected": "error.newik_selected",
   "New IK session busy: unavailable": "error.newik_unavailable",
-  "Contact report unavailable; update the bridge or inspect the task log": "error.contact_report",
   "Update the bridge to use root correction": "error.root_bridge",
   "Root correction offset must be 0.1..8 model pixels": "error.root_offset",
   "Path scene changed; rebuild path at the intended start tick": "error.path_0",

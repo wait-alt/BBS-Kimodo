@@ -254,7 +254,8 @@ final class NativeFeature060Checks {
                         health={'service':'bbs-kimodo','bridge_version':'0.7.2','protocol':1,'protocol_revision':4,
                             'torch_installed':True,'dependencies_ready':True,'weights_ready':True,
                             'capabilities':['native_conditions','generation_options_v1','multi_candidates_v1',
-                                'whole_sequence_postprocess','local_channel_protection','target_profile_contract_v1','soma77_joint_tracks_v1','local_freeze_merge_v2']}
+                                'whole_sequence_postprocess','local_channel_protection','target_profile_contract_v1','soma77_joint_tracks_v1',
+                                'local_freeze_merge_v2','native_full_body_rotations_v1']}
                         self.send_response(200);self.end_headers();self.wfile.write(json.dumps(health).encode())
                     def log_message(self,*args): pass
                 HTTPServer(('127.0.0.1',int(sys.argv[sys.argv.index('--port')+1])),Handler).serve_forever()

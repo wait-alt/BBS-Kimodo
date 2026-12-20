@@ -11,8 +11,8 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
-from contact_diagnostics import analyze, contact_labels
-from star_bridge import convert_npz, write_json
+from calibration import evaluate_frame, pivot_position
+from star_bridge import SCHEMA, convert_npz, load_profile, write_json
 
 ALGORITHM = "star-root-contact-v1"
 
@@ -48,14 +48,45 @@ def metrics(points, correction, dt, mask):
             "mean_speed": float(distance.sum() / duration), "path_pixels": float(distance.sum())}
 
 
+def foot_contact_labels(values, frames):
+    if values is None:
+        return None
+    labels = np.asarray(values)
+    if labels.ndim == 3 and labels.shape[0] == 1:
+        labels = labels[0]
+    if labels.ndim != 2 or labels.shape[0] != frames or labels.shape[1] not in (4, 6):
+        raise ValueError("foot_contacts must be (T,4) or (T,6), matching the motion")
+    if labels.dtype.kind not in "biuf" or not np.isfinite(labels).all() or not np.isin(labels, [0, 1]).all():
+        raise ValueError("foot_contacts must contain binary labels (0/1), not probabilities or invalid values")
+    if labels.shape[1] == 4:
+        labels = labels[:, [0, 1, 1, 2, 3, 3]]
+    return labels.astype(bool)
+
+
 def correct_clip(clip, positions, contacts, max_offset=2., max_speed=8., min_contact=.1):
     options = settings(max_offset, max_speed, min_contact)
     if "root_correction" in clip:
         raise ValueError("Motion already has a root correction; use the preserved original")
-    report = analyze(clip, positions, contacts)
-    labels, info = contact_labels(contacts, len(clip["frames"]))
-    seconds = np.asarray(report["seconds"]); dt = np.diff(seconds); count = len(seconds)
-    paths = [np.asarray(report["target"][side]["trajectory"]["positions"])[:, [0, 2]] for side in ("left", "right")]
+    profile = load_profile()
+    if clip.get("schema") != SCHEMA or clip.get("rig") != profile["id"] or clip.get("bind") != profile["bones"]:
+        raise ValueError("Root correction requires the calibrated Star rig")
+    frames = clip["frames"]
+    count = len(frames)
+    if not 2 <= count <= 108000:
+        raise ValueError("Expected 2..108000 motion frames")
+    ticks = np.asarray([frame["tick"] for frame in frames], dtype=float)
+    if not np.isfinite(ticks).all() or ticks[0] != 0 or np.any(np.diff(ticks) <= 0) or ticks[-1] > 72000:
+        raise ValueError("Invalid motion sampling")
+    seconds = ticks / 20
+    points = np.asarray(positions, dtype=float)
+    if points.shape != (count, 77, 3) or not np.isfinite(points).all():
+        raise ValueError("posed_joints must be finite (T,77,3), matching the motion")
+    bind = profile["bones"]
+    matrices = [evaluate_frame(frame["bones"], bind) for frame in frames]
+    paths = [np.asarray([pivot_position(matrix, bind, side + "_leg_end") for matrix in matrices])[:, [0, 2]]
+             for side in ("left", "right")]
+    labels = foot_contact_labels(contacts, count)
+    dt = np.diff(seconds)
     raw_masks = [np.zeros(count, bool) if labels is None else labels[:, index] for index in (0, 3)]
     raw_edges = [m[:-1] & m[1:] for m in raw_masks]
     eligible = [valid_edges(m, seconds, min_contact) for m in raw_masks]

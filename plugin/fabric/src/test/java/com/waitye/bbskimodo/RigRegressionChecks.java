@@ -42,6 +42,9 @@ final class RigRegressionChecks {
         check(!RigSemantics.major("soma:LeftHandIndex1"));
         for(String backend:List.of("cubic","bobj")) {
             var p=profile(backend);check(RigProfile.parse(p.toJson()).hash().equals(p.hash()));
+            var shared=p.forModel("shared/renamed-model");
+            check(shared.model().equals("shared/renamed-model")&&shared.fingerprint().equals(p.fingerprint()));
+            check(shared.mapping().equals(p.mapping())&&RigProfile.parse(shared.toJson()).equals(shared));
             mappingEdits(p);
             partialMappings(p,clip);
             var labels=Map.ofEntries(Map.entry("target_Move_X","Hips"),Map.entry("target_torso_lower","Spine"),Map.entry("spine_extra","Spine1"),Map.entry("target_torso","Spine2"),Map.entry("target_head","Head"),

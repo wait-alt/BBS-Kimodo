@@ -10,16 +10,18 @@ import mchorse.bbs_mod.api.client.events.BBSClientReadyEvent;
 
 public final class KimodoAddon implements BBSAddonMod {
     @Subscribe
-    public void registerSupportWidget(mchorse.bbs_mod.api.client.events.RegisterValueWidgetsEvent event) {
+    public void registerValueWidgets(mchorse.bbs_mod.api.client.events.RegisterValueWidgetsEvent event) {
         event.register(KimodoSupport.Homepage.class, (value, ui) -> KimodoSupport.widgets());
+        event.register(KimodoProjectSettingsWidgets.ProjectRoot.class, KimodoProjectSettingsWidgets::projectRoot);
+        event.register(KimodoProjectSettingsWidgets.PythonPath.class, KimodoProjectSettingsWidgets::pythonPath);
     }
     @Subscribe
     public void registerRigEditor(mchorse.bbs_mod.api.client.events.RegisterDashboardPanelsEvent event) {
-        event.dashboard.getPanels().registerPanel(new KimodoRigEditor.Dashboard(event.dashboard),mchorse.bbs_mod.l10n.keys.IKey.raw("Kimodo 骨架适配器"),mchorse.bbs_mod.ui.utils.icons.Icons.POSE);
+        event.dashboard.getPanels().registerPanel(new KimodoRigEditor.Dashboard(event.dashboard),mchorse.bbs_mod.l10n.keys.IKey.raw("Kimodo 骨架适配器"),KimodoIcons.KIMODO);
     }
     @Subscribe
     public void registerSettings(RegisterClientSettingsEvent event) {
-        event.register(mchorse.bbs_mod.ui.utils.icons.Icons.TIME, "kimodo", KimodoSettings::register);
+        event.register(KimodoIcons.KIMODO, "kimodo", KimodoSettings::register);
     }
     @Subscribe
     public void registerFilmTools(RegisterFilmToolsEvent event) {

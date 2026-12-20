@@ -95,11 +95,12 @@ final class PreviewEditingProductionChecks {
             check(KimodoSkeletonTool.ghostTicks(replay).equals(List.of(12F,23F,32F)),"all authored markers produce ghosts");
             replay.keyframes.x.insert(0,0D);replay.keyframes.x.insert(40,8D);
             var ambient=FilmControllerContext.instance;var oldEntities=ambient.entities;var oldEntity=ambient.entity;var oldReplay=ambient.replay;
-            var saved=replay.toData().copy();var p1=KimodoSkeletonTool.ghostPoints(film,replay,12);var p2=KimodoSkeletonTool.ghostPoints(film,replay,32);
+            var saved=replay.toData().copy();var p1=KimodoSkeletonTool.ghostPoints(film.replays,replay.getId(),12);var p2=KimodoSkeletonTool.ghostPoints(film.replays,replay.getId(),32);
             check(!p1.isEmpty()&&!p2.isEmpty(),"detached ghost joints sampled");
             check(p1.get(profile.root()).distance(p2.get(profile.root()))>1,"ghosts use timestamp placement");
             check(saved.equals(replay.toData()),"ghost sampling does not edit film");
             check(ambient.entities==oldEntities&&ambient.entity==oldEntity&&ambient.replay==oldReplay,"ghost context restored");
+            checkGhostCache(film, replay, profile.root(), bone, backend);
             var other=film.replays.addReplay();other.form.set(mchorse.bbs_mod.forms.FormUtils.copy(form));
             var otherChannel=other.properties.getOrCreate(TrackId.bone("",bone));var original=new PoseTransform();
             check(KimodoPreviewEditing.seed(otherChannel,12,original)==original,"other actor not captured");
@@ -108,5 +109,70 @@ final class PreviewEditingProductionChecks {
             Object restoredToken=KimodoMainPreview.open(restored,clip,0,new HashMap<>(),t->12F,t->true);
             try{same(KimodoMainPreview.sample(restored,12).transforms.get(bone),edit,"film reload retains editable pose");}finally{KimodoMainPreview.close(restoredToken);}
         } finally {KimodoMainPreview.close(token);}
+    }
+
+    private static void checkGhostCache(Film film, Replay replay, String root, String bone, String backend) {
+        var cache = new KimodoGhostCache();
+        var samples = cache.update(film.replays, replay, null, 19, 2, 2);
+        check(samples.size() == 3 && cache.points(23) != null && cache.points(12) == null
+            && cache.points(32) == null, "only the closest missing pose is evaluated per pass");
+        cache.update(film.replays, replay, null, 19, 2, 2);
+        cache.update(film.replays, replay, null, 19, 2, 2);
+        var first = cache.points(12);
+        var middle = cache.points(23);
+        var last = cache.points(32);
+        check(first != null && last != null && !middle.isEmpty(), "window fully sampled");
+        long start = System.nanoTime();
+        for (int i = 0; i < 1000; i++) {
+            var visible = cache.update(film.replays, replay, null, 13 + i % 19, 2, 2);
+            for (var sample : visible) cache.points(sample.tick());
+        }
+        long micros = (System.nanoTime() - start) / 1000;
+        check(first == cache.points(12) && middle == cache.points(23) && last == cache.points(32),
+            "scrubbing across markers reuses joints even when side and depth change");
+        System.out.println("BBS_KIMODO_GHOST_CACHE " + backend + " scrub_updates=1000 elapsed_us=" + micros);
+        var history = new mchorse.bbs_mod.utils.undo.UndoManager<mchorse.bbs_mod.settings.values.core.ValueGroup>();
+        var channel = replay.keyframes.x;
+        var saved = channel.toData().copy();
+        channel.insert(23, 30D);
+        cache.update(film.replays, replay, null, 19, 2, 2);
+        check(cache.points(23).get(root).distance(middle.get(root)) > 1, "same-tick placement edit invalidates joints");
+        history.pushUndo(new mchorse.bbs_mod.ui.film.utils.undo.ValueChangeUndo(channel.getPath(), saved, channel.toData().copy()));
+        cache.update(film.replays, replay, history.getCurrentUndo(), 19, 2, 2);
+        check(history.undo(film), "undo placement");
+        cache.update(film.replays, replay, history.getCurrentUndo(), 19, 2, 2);
+        check(cache.points(23).get(root).distance(middle.get(root)) < .0001F, "undo refreshes cached joints");
+        var restored = cache.points(23);
+        KimodoMainPreview.toggle(replay);
+        try {
+            cache.update(film.replays, replay, null, 19, 2, 2);
+            check(cache.points(23) != restored, "preview toggle refreshes joints");
+        } finally { KimodoMainPreview.toggle(replay); }
+        var limb = replay.properties.get(TrackId.bone("", bone));
+        limb.insert(39, new PoseTransform());
+        check(cache.update(film.replays, replay, null, 38, 1, 1).get(0).tick() == 39, "inserted marker appears");
+        limb.remove(limb.getKeyframes().size() - 1);
+        check(cache.update(film.replays, replay, null, 38, 1, 1).get(0).tick() == 32, "deleted marker disappears");
+
+        var parent = film.replays.addReplay();
+        parent.form.set(mchorse.bbs_mod.forms.FormUtils.copy(replay.form.get()));
+        var original = replay.form.get().anchor.get();
+        var anchor = original.copy();
+        anchor.replay = parent.getId();
+        replay.form.get().anchor.set(anchor);
+        try {
+            cache.update(film.replays, replay, null, 19, 2, 2);
+            var position = cache.points(23).get(root);
+            parent.keyframes.x.insert(23, 10D);
+            cache.update(film.replays, replay, null, 19, 2, 2);
+            check(cache.points(23).get(root).distance(position) > 9, "anchor actor movement refreshes child joints");
+            check(cache.update(film.replays, parent, null, 19, 2, 2).isEmpty() && cache.points(23) == null,
+                "switching to an actor without markers clears the window");
+        } finally {
+            replay.form.get().anchor.set(original);
+            film.replays.remove(parent);
+        }
+        cache.clear();
+        check(cache.points(23) == null, "disable releases cached poses");
     }
 }

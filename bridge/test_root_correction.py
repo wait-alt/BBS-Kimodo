@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 
 from calibration import audit_motion, evaluate_frame, pivot_position
-from contact_diagnostics import diagnose
 from root_correction import correct_clip, correct_file, valid_edges
 from star_bridge import convert_npz, convert_positions
 import test_bridge
@@ -119,17 +118,14 @@ class RootCorrectionTests(unittest.TestCase):
             check = audit_motion(target, source=source)['source_comparison']
             self.assertFalse(check['matches_current_converter'])
             self.assertTrue(check['matches_declared_pipeline'])
-            report = diagnose(source, target, root/'corrected.contacts.json')
-            self.assertEqual(report['root_correction']['status'], 'applied')
+            self.assertEqual(clip['root_correction']['status'], 'applied')
             for field in ('frames', 'metadata'):
                 bad = copy.deepcopy(clip)
                 if field=='frames': bad['frames'][20]['bones']['Move_X']['t'][0] += 1
                 else: bad['root_correction']['offsets_model_xz'][20][0] += 1
                 target.write_text(json.dumps(bad))
                 self.assertFalse(audit_motion(target, source=source)['source_comparison']['matches_declared_pipeline'])
-                with self.assertRaisesRegex(ValueError, 'declared pipeline'):
-                    diagnose(source, target, root/'rejected.contacts.json')
-                self.assertFalse((root/'rejected.contacts.json').exists())
+                self.assertFalse(audit_motion(target, source=source)['source_comparison']['matches_declared_pipeline'])
             with self.assertRaises(ValueError): correct_file(source, original, original)
             with self.assertRaises(ValueError): correct_file(source, target, root/'again.json')
 

@@ -36,8 +36,27 @@ public final class MotionRegressionChecks {
         check(before.equals(properties.get(track).toData()));
         check(notifications[0] == 2);
     }
+    private static void checkPublicSponsors() throws java.io.IOException {
+        var names = new java.util.LinkedHashMap<String, String>();
+        String first = """
+            {"ec":200,"data":{"has_more":1,"list":[{"user_id":"1","name":"甲"}]}}
+            """;
+        check(KimodoSponsors.appendPage(first, names));
+        check(!KimodoSponsors.appendPage("""
+            {"ec":200,"data":{"has_more":0,"list":[{"user_id":"1","name":"甲"},
+              {"user_id":"2","name":"甲"},{"user_id":"3","name":"§a乙\\n"}]}}
+            """, names));
+        check(java.util.List.copyOf(names.values()).equals(java.util.List.of("甲", "甲", "乙")));
+        try {
+            KimodoSponsors.appendPage(first, names);
+            throw new AssertionError("Repeated Afdian page accepted");
+        } catch (java.io.IOException expected) { checks++; }
+    }
+
     public static void main(String[] args) throws Exception {
+        checkPublicSponsors();
         LauncherRegressionChecks.run();
+        KimodoGhostLayoutChecks.run();
         try (var stream = MotionRegressionChecks.class.getResourceAsStream("/fabric.mod.json")) {
             JsonObject metadata = JsonParser.parseReader(new java.io.InputStreamReader(stream)).getAsJsonObject();
             VersionPredicate bbs = VersionPredicate.parse(metadata.getAsJsonObject("depends").get("bbs").getAsString());

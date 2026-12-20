@@ -81,7 +81,7 @@ public final class KimodoControls extends UISection {
         boolean nativeGenerationMode;
         GenerationOptions nativeGenerationOptions;
         boolean refreshingNativeTimeline;
-        String endpoint = KimodoSettings.bridgeEndpoint.get(), file = KimodoSettings.motionFile.get(), health = KimodoText.text("disconnected");
+        String endpoint = KimodoSettings.bridgeEndpoint.get(), file = "", health = KimodoText.text("disconnected");
         String editorEndpoint = KimodoSettings.editorEndpoint.get();
         boolean editorChecking, bridgeStarting;
         final Map<String,String> editorImports=new java.util.HashMap<>();
@@ -125,7 +125,7 @@ public final class KimodoControls extends UISection {
     private mchorse.bbs_mod.data.types.BaseType reviewedRootData;
     private String storedStripId;
     private final UITrackpad transition;
-    private final UIButton validate, previewButton, applyButton, contactReportButton, loadOriginalButton;
+    private final UIButton validate, previewButton, applyButton, loadOriginalButton;
     private final KimodoGenerationProgress generationProgress;
     private final UIIcon cancel, load, health;
     private String status = "";
@@ -297,8 +297,6 @@ public final class KimodoControls extends UISection {
         this.validate = new UIButton(KimodoText.key("validate"), button -> stage());
         this.previewButton = new UIButton(KimodoText.key("preview"), button -> preview());
         this.applyButton = new UIButton(KimodoText.key("apply"), button -> apply());
-        this.contactReportButton = new UIButton(KimodoText.key("contact_report"), button -> contactReport());
-        this.contactReportButton.tooltip(KimodoText.key("contact_report_hint"));
         this.loadOriginalButton = new UIButton(KimodoText.key("load_original"), button -> loadResult(true));
         this.loadOriginalButton.tooltip(KimodoText.key("load_original_hint"));
         var taskRow = UI.row(cancel, health, logs, load);
@@ -351,7 +349,7 @@ public final class KimodoControls extends UISection {
         fields.add(UI.label(KimodoText.key("panel_workflow")).tooltip(KimodoText.key("panel_workflow")),
             generationProgress, UI.label(this::taskStatus).tooltip((IKey)this::taskStatus),
             UI.label(() -> status).tooltip((IKey)() -> status), taskRow,
-            contactReportButton, loadOriginalButton, nativeTimeline, generation, viewport, importing, baking, web);
+            loadOriginalButton, nativeTimeline, generation, viewport, importing, baking, web);
         title.h(18);
     }
     private UISection section(String key, boolean expanded) {
@@ -363,7 +361,6 @@ public final class KimodoControls extends UISection {
     }
     private void setMotionFile(String path) {
         session.file = path == null ? "" : path;
-        KimodoSettings.motionFile.set(session.file);
         staged = null;
         revision++;
     }
@@ -382,7 +379,6 @@ public final class KimodoControls extends UISection {
         editorDuration.setEnabled(!session.editorChecking && !busy);
         cancel.setEnabled(task.active());
         load.setEnabled(task.state().equals("complete") && task.manifestPath().isBlank() && !task.path().isBlank() && !busy);
-        contactReportButton.setEnabled(task.state().equals("complete") && !busy);
         loadOriginalButton.setEnabled(task.state().equals("complete") && !task.originalPath().isBlank() && !busy);
         if(!session.checking && !KimodoSettings.bridgeEndpoint.get().equals(session.healthEndpoint))health();
         health.setEnabled(!session.checking);
@@ -558,20 +554,11 @@ public final class KimodoControls extends UISection {
         var batch=strip.pending();var c=batch.candidates().get(batch.selected());var o=batch.options();
         return String.format(java.util.Locale.ROOT,"%d/%d · seed %d · %.2f s · %.1f KiB · %s\nCFG %s · text %.1f · constraint %.1f · transition %d · postprocess %s · margin %.2f · steps %d",
             batch.selected()+1,batch.candidates().size(),c.seed(),(batch.end()-batch.start())/20D,batch.bytes()/1024D,
-            c.usable()?(currentCandidateAdopted(strip)?"已采用":KimodoText.text("candidate_pending")):c.error(),o.cfg(),o.textWeight(),o.constraintWeight(),o.transitionFrames(),o.postprocess(),o.rootMargin(),o.steps())
-            + "\n" + candidateDiagnostics(c);
+            c.usable()?(currentCandidateAdopted(strip)?"已采用":KimodoText.text("candidate_pending")):c.error(),o.cfg(),o.textWeight(),o.constraintWeight(),o.transitionFrames(),o.postprocess(),o.rootMargin(),o.steps());
     }
     private static boolean currentCandidateAdopted(KimodoTimelineModel.PromptStrip strip) {
         if(strip==null||strip.pending()==null)return false;var batch=strip.pending();
         return strip.resultVersion().equals(batch.jobId()+"/"+batch.candidates().get(batch.selected()).id());
-    }
-    private String candidateDiagnostics(CandidateBatch.Candidate candidate) {
-        try {
-            var value=com.google.gson.JsonParser.parseString(candidate.diagnostics()).getAsJsonObject();
-            String left=value.get("left_ankle_contact_speed_pixels_per_second").isJsonNull()?"—":String.format(java.util.Locale.ROOT,"%.3f",value.get("left_ankle_contact_speed_pixels_per_second").getAsDouble());
-            String right=value.get("right_ankle_contact_speed_pixels_per_second").isJsonNull()?"—":String.format(java.util.Locale.ROOT,"%.3f",value.get("right_ankle_contact_speed_pixels_per_second").getAsDouble());
-            return KimodoText.text("candidate_contact_diagnostics",left,right);
-        } catch(RuntimeException unavailable) { return KimodoText.text("candidate_diagnostics_unknown"); }
     }
     private void cancelCandidatePreview() {
         KimodoMainPreview.closeCandidate(selected.get());
@@ -1297,7 +1284,7 @@ public final class KimodoControls extends UISection {
                     var strip=strips.get(index);var candidates=new java.util.ArrayList<CandidateBatch.Candidate>();
                     if(strip.freeze()!=null)strip.freeze().verify(owner,strip,binding.film());
                     for(var candidate:batch.candidates()) candidates.add(candidate.usable()?new CandidateBatch.Candidate(candidate.id(),candidate.seed(),
-                        KimodoStoredMotion.encode(KimodoStoredMotion.slice(RigProfiles.targetSource(owner,MotionClip.parse(candidate.motion()),binding.start()),strip.startTick()-binding.start(),strip.endTick()-binding.start())),candidate.error(),candidate.diagnostics()):candidate);
+                        KimodoStoredMotion.encode(KimodoStoredMotion.slice(RigProfiles.targetSource(owner,MotionClip.parse(candidate.motion()),binding.start()),strip.startTick()-binding.start(),strip.endTick()-binding.start())),candidate.error()):candidate);
                     int chosen=0;while(!candidates.get(chosen).usable()) chosen++;
                     var pending=new CandidateBatch(taskId,RigProfiles.hash((ModelForm)owner.form.get()),MotionRange.hash(owner,(int)strip.startTick(),(int)strip.endTick()),rootHash,strip.id(),binding.film(),binding.actor(),
                         strip.startTick(),strip.endTick(),options,candidates,chosen);
@@ -1620,18 +1607,6 @@ public final class KimodoControls extends UISection {
             UITextareaOverlayPanel overlay = new UITextareaOverlayPanel(KimodoText.key("log_title"), IKey.EMPTY);
             overlay.text.setText(error == null ? text : MotionServiceClient.errorMessage(error));
             UIOverlay.addOverlay(context, overlay, .9F, .8F);
-        }));
-    }
-    private void contactReport() {
-        String requestedTask = session.task.snapshot().id();
-        session.task.contactReport().whenComplete((uri, error) -> MinecraftClient.getInstance().execute(() -> {
-            var current = session.task.snapshot();
-            if (!current.id().equals(requestedTask) || !current.state().equals("complete")) return;
-            if (error != null) {
-                status = KimodoText.text("error", KimodoText.error(MotionServiceClient.errorMessage(error)));
-            } else if (!mchorse.bbs_mod.ui.utils.UIUtils.openWebLink(uri.toString())) {
-                status = KimodoText.text("report_open_failed", uri.toString());
-            }
         }));
     }
     private void stage() {

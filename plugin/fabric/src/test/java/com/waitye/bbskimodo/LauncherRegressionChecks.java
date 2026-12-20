@@ -22,6 +22,27 @@ public final class LauncherRegressionChecks {
         check(KimodoServiceLauncher.launchEndpoint(false,"http://localhost:8768").getPort()==8768);
         check(KimodoServiceLauncher.launchEndpoint(true,"http://localhost:9876").getPort()==9876);
         var root=Files.createTempDirectory("kimodo launcher test ");
+        check(KimodoServiceLauncher.existingProjectDirectory(" ").isEmpty());
+        check(KimodoServiceLauncher.existingProjectDirectory(root.resolve("missing").toString()).isEmpty());
+        check(KimodoServiceLauncher.existingProjectDirectory(root.toString()).orElseThrow().equals(root.toAbsolutePath().normalize()));
+        check(!KimodoServiceLauncher.inspectProjectRoot(root.toString()).valid());
+
+        Files.createDirectories(root.resolve("bridge"));
+        Files.createFile(root.resolve("bridge/server.py"));
+        Files.createFile(root.resolve("bridge/studio_server.py"));
+        Files.createDirectories(root.resolve("kimodo-main/kimodo/scripts"));
+        Files.createFile(root.resolve("kimodo-main/kimodo/scripts/generate.py"));
+        Files.createDirectories(root.resolve("studio/dist"));
+        Files.createFile(root.resolve("studio/dist/index.html"));
+        Files.createDirectories(root.resolve("runtime/models"));
+        Files.createDirectories(root.resolve("runtime/python"));
+        Files.createFile(root.resolve("runtime/python/python.exe"));
+        Files.createDirectories(root.resolve(".venv-kimodo/Scripts"));
+        Files.createFile(root.resolve(".venv-kimodo/Scripts/python.exe"));
+        check(KimodoServiceLauncher.inspectProjectRoot(root.toString()).valid());
+        check(KimodoServiceLauncher.detectPython(root).orElseThrow().equals(root.resolve("runtime/python/python.exe")));
+        Files.delete(root.resolve("runtime/python/python.exe"));
+        check(KimodoServiceLauncher.detectPython(root).orElseThrow().equals(root.resolve(".venv-kimodo/Scripts/python.exe")));
         var config=new KimodoServiceLauncher.Config(root,"",18090);
         var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
@@ -59,9 +80,7 @@ public final class LauncherRegressionChecks {
             health.set(valid.replace("native-editor","wrong"));reject(KimodoServiceLauncher.start(true,address,config),"其他服务");
             health.set(valid); status.set(503);reject(KimodoServiceLauncher.start(true,address,config),"网页不可用");status.set(200);
             check(KimodoServiceLauncher.start(true,address,config).get().page()!=null); // failures release the launch guard
-            Files.createDirectories(root.resolve("runtime/python"));Files.createFile(root.resolve("runtime/python/python.exe"));
-            Files.createDirectories(root.resolve("runtime/models"));Files.createDirectories(root.resolve("bridge"));Files.createFile(root.resolve("bridge/studio_server.py"));
-            Files.createDirectories(root.resolve("studio/dist"));Files.createFile(root.resolve("studio/dist/index.html"));
+            Files.createFile(root.resolve("runtime/python/python.exe"));
             var command=KimodoServiceLauncher.command(true,URI.create("http://127.0.0.1:8768"),config);
             check(command.get(0).equals(root.resolve("runtime/python/python.exe").toString()));
             check(command.contains(root.resolve("bridge/studio_server.py").toString()));

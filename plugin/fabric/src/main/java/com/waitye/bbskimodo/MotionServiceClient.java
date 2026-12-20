@@ -225,16 +225,6 @@ public final class MotionServiceClient {
     public CompletableFuture<String> log(String id) {
         return readExchange("/jobs/" + jobId(id) + "/log").thenApply(value -> string(value, "log"));
     }
-    public CompletableFuture<URI> contactReport(String id) {
-        return readExchange("/jobs/" + jobId(id)).thenApply(value -> {
-            Job job = Job.parse(value, id);
-            if (!job.status().equals("complete") || !string(value, "diagnostics_status").equals("complete"))
-                throw new IllegalArgumentException("Contact report unavailable; update the bridge or inspect the task log");
-            // Build on this task's original, validated loopback service. Never
-            // open a URL supplied by a job response or the edited endpoint box.
-            return endpoint.resolve("/jobs/" + jobId(id) + "/contact-report");
-        });
-    }
     private static String jobId(String id) {
         if (id == null || !id.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("Invalid job ID");
         return id;

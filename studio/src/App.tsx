@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -55,8 +55,6 @@ import {
   promptParts,
   resizeDuration,
 } from "./timeline";
-import { RigEditor } from "./RigEditor";
-import { LegacyWorkspace } from "./LegacyWorkspace";
 import {
   emptyEdit,
   upsert,
@@ -80,6 +78,15 @@ import type {
   ViewSettings,
 } from "./types";
 
+const RigEditor = lazy(() =>
+  import("./RigEditor").then((module) => ({ default: module.RigEditor })),
+);
+const LegacyWorkspace = lazy(() =>
+  import("./LegacyWorkspace").then((module) => ({
+    default: module.LegacyWorkspace,
+  })),
+);
+
 const phases: Record<string, string> = {
   queued: "排队中",
   starting: "准备任务",
@@ -91,7 +98,6 @@ const phases: Record<string, string> = {
   postprocessing: "动作后处理",
   exporting: "保存候选",
   retargeting: "转换动作",
-  contact_diagnostics: "检查接触状态",
   complete: "生成完成",
   failed: "生成失败",
   cancelled: "已取消",
@@ -263,6 +269,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [legacy, setLegacy] = useState(false);
+  const [legacyOpened, setLegacyOpened] = useState(false);
   const [rigEditor, setRigEditor] = useState(false);
   const [joint, setJoint] = useState<number | null>(null);
   const [editKind, setEditKind] = useState<"pose" | "root">("pose");
@@ -957,6 +964,7 @@ export default function App() {
           disabled={recording}
           onClick={() => {
             playback.playing = false;
+            setLegacyOpened(true);
             setLegacy(true);
           }}
         >
@@ -1002,7 +1010,17 @@ export default function App() {
           保存视口截图
         </button>
       </nav>
-      <LegacyWorkspace visible={legacy} />
+      {legacyOpened && (
+        <Suspense
+          fallback={
+            <section className="legacy-workspace">
+              <div className="legacy-empty">正在加载完整旧版工作区…</div>
+            </section>
+          }
+        >
+          <LegacyWorkspace visible={legacy} />
+        </Suspense>
+      )}
       <main
         className="workspace"
         inert={recording}
@@ -1765,11 +1783,19 @@ export default function App() {
         </aside>
       </main>
       {rigEditor && actor.model && (
-        <RigEditor
-          actor={actor}
-          close={() => setRigEditor(false)}
-          fail={fail}
-        />
+        <Suspense
+          fallback={
+            <div className="modal-backdrop">
+              <section className="modal">正在加载骨架适配…</section>
+            </div>
+          }
+        >
+          <RigEditor
+            actor={actor}
+            close={() => setRigEditor(false)}
+            fail={fail}
+          />
+        </Suspense>
       )}
       <footer className="statusbar">
         <span>

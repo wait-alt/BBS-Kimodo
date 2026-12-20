@@ -11,15 +11,79 @@ import java.util.concurrent.*;
 
 /** Direct offline Python launch. Only child processes launched by this class are owned. */
 final class KimodoServiceLauncher {
+    private static final long MAX_LAUNCHER_CONFIG_BYTES = 64 * 1024;
     private static final Map<String, Process> CHILDREN = new HashMap<>();
     private static final Map<String, CompletableFuture<Result>> STARTS = new HashMap<>();
     private static volatile boolean shuttingDown;
     record Result(String endpoint, URI page, String message) {}
     // Snapshot on the UI thread: settings edited during startup must not change the command/log.
     record Config(Path root, String python, int webPort) {}
+    record ProjectRootCheck(Path root, List<String> missing) {
+        boolean valid() { return root != null && missing.isEmpty(); }
+    }
     static Path root() { return Path.of(KimodoSettings.projectRoot.get().strip()).toAbsolutePath().normalize(); }
     static Path log(boolean editor) { return log(root(), editor); }
     private static Path log(Path root, boolean editor) { return root.resolve("runtime/launcher-" + (editor ? "editor" : "bridge") + ".log"); }
+
+    static Optional<Path> existingProjectDirectory(String input) {
+        if (input == null || input.isBlank()) return Optional.empty();
+        try {
+            Path root = Path.of(input.strip()).toAbsolutePath().normalize();
+            return Files.isDirectory(root) ? Optional.of(root) : Optional.empty();
+        } catch (InvalidPathException error) {
+            return Optional.empty();
+        }
+    }
+
+    static ProjectRootCheck inspectProjectRoot(String input) {
+        if (input == null || input.isBlank()) return new ProjectRootCheck(null, List.of());
+        Path root;
+        try { root = Path.of(input.strip()).toAbsolutePath().normalize(); }
+        catch (InvalidPathException error) { return new ProjectRootCheck(null, List.of()); }
+        if (!Files.isDirectory(root)) return new ProjectRootCheck(root, List.of("目录不存在：" + root));
+
+        List<String> missing = new ArrayList<>();
+        for (String relative : List.of("bridge/server.py", "bridge/studio_server.py",
+            "kimodo-main/kimodo/scripts/generate.py", "studio/dist/index.html")) {
+            if (!Files.isRegularFile(root.resolve(relative))) missing.add(relative);
+        }
+        try {
+            Path models = modelsDirectory(root);
+            if (!Files.isDirectory(models)) missing.add("模型目录不存在：" + models);
+        } catch (Exception error) {
+            missing.add("无法读取 config/launcher.json：" + error.getMessage());
+        }
+        return new ProjectRootCheck(root, List.copyOf(missing));
+    }
+
+    static Optional<Path> detectPython(Path root) {
+        for (Path candidate : List.of(
+            root.resolve("runtime/python/python.exe"),
+            root.resolve(".venv-kimodo/Scripts/python.exe"))) {
+            if (Files.isRegularFile(candidate)) return Optional.of(candidate.toAbsolutePath().normalize());
+        }
+        return Optional.empty();
+    }
+
+    private static Path resolvePython(Path root, String configured) {
+        if (configured != null && !configured.isBlank()) {
+            Path path = Path.of(configured.strip());
+            return path.isAbsolute() ? path.normalize() : root.resolve(path).normalize();
+        }
+        return detectPython(root).orElse(root.resolve("runtime/python/python.exe"));
+    }
+
+    private static Path modelsDirectory(Path root) throws Exception {
+        Path models = root.resolve("runtime/models");
+        Path launcher = root.resolve("config/launcher.json");
+        if (Files.isRegularFile(launcher)) {
+            if (Files.size(launcher) > MAX_LAUNCHER_CONFIG_BYTES)
+                throw new IllegalArgumentException("config/launcher.json 超过 64 KiB");
+            JsonObject settings = JsonParser.parseString(Files.readString(launcher).replace("\uFEFF", "")).getAsJsonObject();
+            if (settings.has("models_dir")) models = root.resolve(settings.get("models_dir").getAsString());
+        }
+        return models.normalize();
+    }
 
     static URI launchEndpoint(boolean editor, String address) {
         URI uri = URI.create(new MotionServiceClient(address).endpoint());
@@ -144,20 +208,13 @@ final class KimodoServiceLauncher {
     }
     static List<String> command(boolean editor, URI uri, Config config) throws Exception {
         Path root = config.root();
-        Path python = root.resolve("runtime/python/python.exe");
-        if (!Files.isRegularFile(python)) python = root.resolve(".venv-kimodo/Scripts/python.exe");
-        if (!config.python().isBlank()) python = root.resolve(config.python()).normalize();
+        Path python = resolvePython(root, config.python());
         Path script = root.resolve(editor ? "bridge/studio_server.py" : "bridge/server.py");
         if (!Files.isRegularFile(python) || !Files.isRegularFile(script))
             throw new IllegalArgumentException("请设置包含 bridge 的 Kimodo 工程目录和 Python 可执行文件路径：" + root);
         if (editor && !Files.isRegularFile(root.resolve("studio/dist/index.html")))
             throw new IllegalArgumentException("缺少 Studio 网页构建文件：" + root.resolve("studio/dist/index.html") + "；请补齐配套 Studio 网页文件");
-        Path models = root.resolve("runtime/models");
-        Path launcher = root.resolve("config/launcher.json");
-        if (Files.isRegularFile(launcher)) {
-            var settings = JsonParser.parseString(Files.readString(launcher).replace("\uFEFF", "")).getAsJsonObject();
-            if (settings.has("models_dir")) models = root.resolve(settings.get("models_dir").getAsString());
-        }
+        Path models = modelsDirectory(root);
         if (!Files.isDirectory(models)) throw new IllegalArgumentException("本地模型目录不存在：" + models);
         List<String> args = new ArrayList<>(List.of(python.toString(), "-B", script.toString(), "--kimodo-root",
             root.resolve("kimodo-main").toString(), "--models-dir", models.normalize().toString()));

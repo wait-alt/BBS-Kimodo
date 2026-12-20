@@ -9,6 +9,7 @@ import mchorse.bbs_mod.forms.forms.ModelForm;
 import mchorse.bbs_mod.l10n.keys.IKey;
 import mchorse.bbs_mod.ui.dashboard.UIDashboard;
 import mchorse.bbs_mod.ui.dashboard.panels.UIDashboardPanel;
+import mchorse.bbs_mod.ui.film.UIFilmPanel;
 import mchorse.bbs_mod.ui.framework.elements.UIElement;
 import mchorse.bbs_mod.ui.framework.UIContext;
 import mchorse.bbs_mod.ui.framework.elements.utils.UISplitter;
@@ -49,7 +50,28 @@ final class KimodoRigEditor extends UIElement {
     private String pendingModel;
     private long modelDeadline,nextModelCheck;
     KimodoRigEditor(String model) {
-        tree=new UIBoneTreeList(values -> {if(!values.isEmpty())pick(values.get(0));});
+        tree=new UIBoneTreeList(values -> {if(!values.isEmpty())pick(values.get(0));}) {
+            @Override protected void renderElementPart(UIContext context,String element,int i,int x,int y,boolean hover,boolean selected) {
+                super.renderElementPart(context,element,i,x,y,hover,selected);
+                if(!isMappedBone(element))return;
+                int textX=x+rowContentX(element);
+                int available=x+area.w-textX-8;
+                if(available<=0)return;
+                String label=context.batcher.getFont().limitToWidth(element,available);
+                int textWidth=Math.min(context.batcher.getFont().getWidth(label),available);
+                int rowHeight=Math.max(10,rowHeight());
+                int fontHeight=context.batcher.getFont().getHeight();
+                int top=y+Math.max(1,(rowHeight-fontHeight)/2-2);
+                int bottom=Math.min(y+rowHeight-1,top+fontHeight+4);
+                int left=textX-3,right=Math.min(x+area.w-2,textX+textWidth+3);
+                if(right<=left||bottom<=top)return;
+                int color=mchorse.bbs_mod.utils.colors.Colors.setA(0xff5ad2bd,selected||hover?.88F:.55F);
+                context.batcher.box(left,top,right,top+1,color);
+                context.batcher.box(left,bottom-1,right,bottom,color);
+                context.batcher.box(left,top,left+1,bottom,color);
+                context.batcher.box(right-1,top,right,bottom,color);
+            }
+        };
         roles=new UIStringList(values -> {if(!values.isEmpty())selectRole(values.get(0),false);}) {
             @Override protected String elementToString(mchorse.bbs_mod.ui.framework.UIContext context,int i,String element) {
                 var bones=draft==null?List.<String>of():draft.mapping().getOrDefault(element,List.of());
@@ -84,7 +106,7 @@ final class KimodoRigEditor extends UIElement {
         suggest.relative(this).x(.24F).y(6).w(.25F,-3).h(22);
         var history=UI.row(new UIButton(IKey.raw("撤销"),b->history(false)),new UIButton(IKey.raw("重做"),b->history(true)));
         history.relative(this).x(.49F).y(6).w(.22F,-3).h(22);
-        var save=new UIButton(IKey.raw("校验并保存适配"),b->run(()->{calibrate();validate();RigProfiles.save(draft);message="已保存独立 profile："+RigProfiles.path(draft.model());}));
+        var save=new UIButton(IKey.raw("校验并保存适配"),b->run(this::saveProfile));
         save.relative(this).x(.71F).y(6).w(.29F,-6).h(22);
         save.color(0x277b69,0x32947e);suggest.color(0x345d80,0x416f96);
         tree.relative(treePane).xy(4,28).w(1F,-8).h(1F,-32);
@@ -145,7 +167,7 @@ final class KimodoRigEditor extends UIElement {
         tests.add(new UIButton(IKey.raw("检查映射"),b->run(this::validate)));tests.relative(this).x(6).y(1F,-76).w(1F,-12).h(24);
         file.w(1F).h(24);
         var exchange=UI.row(new UIButton(IKey.raw("导入"),b->run(()->{Path path=Path.of(file.getText());if(Files.size(path)>2*1024*1024)throw new IllegalArgumentException("Profile 超过 2 MiB");var p=RigProfile.parse(JsonParser.parseString(Files.readString(path)).getAsJsonObject());
-            if(draft==null||!draft.model().equals(p.model()))throw new IllegalArgumentException("请先选择 profile 对应模型");RigModelAdapter.verify(p,p.model(),BBSModClient.getModels().getModel(p.model()).model);change(p);})),
+            if(draft==null)throw new IllegalArgumentException("请先选择目标模型");p=p.forModel(draft.model());var instance=BBSModClient.getModels().getModel(draft.model());if(instance==null)throw new IllegalArgumentException("目标模型未加载");RigModelAdapter.verify(p,draft.model(),instance.model);change(p);message="已导入适配，并绑定到当前模型。";})),
             new UIButton(IKey.raw("导出"),b->run(()->{calibrate();validate();Path path=Path.of(file.getText());Files.writeString(path,draft.toJson().toString(),StandardOpenOption.CREATE_NEW);message="已导出："+path;})));
         exchange.h(24);files.add(UI.label(IKey.raw("适配配置文件 / JSON")),file,exchange,UI.label(IKey.raw("导出不会覆盖已有文件")));
         var status=UI.label(()->message).tooltip((IKey)()->message);status.relative(this).x(12).y(1F,-40).w(1F,-24).h(34);
@@ -209,6 +231,28 @@ final class KimodoRigEditor extends UIElement {
     private void pick(String bone){picked=bone;tree.setCurrentScroll(bone);
         if(quickAssign){run(()->assignBone(false));}
         else message="所选骨："+bone+"；当前语义："+role;
+    }
+    private void saveProfile() {
+        calibrate();
+        validate();
+        RigProfiles.save(draft);
+        message = "已保存模型骨架适配：" + RigProfiles.path(draft.model());
+
+        UIContext context = getContext();
+        if (context == null || !(context.menu instanceof UIDashboard dashboard)) return;
+        var panel = dashboard.getPanel(UIFilmPanel.class);
+        if (panel == null || panel.replayEditor == null) return;
+        var replay = panel.replayEditor.getReplay();
+        if (replay != null && replay.form.get() instanceof ModelForm form && draft.model().equals(form.model.get())) {
+            panel.replayEditor.updateChannelsList();
+        }
+    }
+
+    private boolean isMappedBone(String bone){
+        if(draft==null)return false;
+        if(draft.helpers().getOrDefault(bone, "").startsWith("follow:"))return true;
+        for(var mapping:draft.mapping().values())if(mapping.contains(bone))return true;
+        return false;
     }
     private void load(String model){run(()->{
         quickAssign=false;targetNodes.clear();

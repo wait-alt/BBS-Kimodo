@@ -36,7 +36,7 @@ public final class ServiceRegressionChecks {
         final AtomicInteger submits = new AtomicInteger(), cancels = new AtomicInteger(), polls = new AtomicInteger(), healthRequests = new AtomicInteger();
         final CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         volatile boolean torch = true, cancelled, complete, delayHealth, closeHealthOnce, delaySubmit, incompatible, rejectSubmit, failPoll;
-        volatile boolean dependencies = true, weights = true, diagnostics;
+        volatile boolean dependencies = true, weights = true;
         volatile boolean rootCapability, pathCapability, timelineCapability, postprocess, continuationCapability, transitionCapability, nativeCapability;
         volatile String correctionStatus = "", originalPath = "";
         volatile String id = "", motionPath;
@@ -106,10 +106,6 @@ public final class ServiceRegressionChecks {
                 job.addProperty("root_correction_status", correctionStatus);
                 job.addProperty("original_motion_path", originalPath);
                 if (pathCapability) { job.addProperty("path_status", "guided"); job.addProperty("path_max_error_m", .156); }
-                if (diagnostics) {
-                    job.addProperty("diagnostics_status", "complete");
-                    job.addProperty("contact_report_url", "https://example.com/untrusted");
-                }
             }
             return job;
         }
@@ -288,26 +284,6 @@ public final class ServiceRegressionChecks {
             await(() -> !task.snapshot().inFlight());
             check(task.snapshot().state().equals("cancelled"));
             check(task.snapshot().originalPath().isEmpty() && task.snapshot().correctionStatus().isEmpty());
-        }
-        try (Fixture service = new Fixture(motionPath)) {
-            GenerationTask task = new GenerationTask();
-            check(task.contactReport().isCompletedExceptionally());
-            service.complete = true;
-            task.start(service.client(), new MotionServiceClient.Request("report fixture", 4, 42, 50));
-            await(() -> !task.snapshot().inFlight());
-            check(task.snapshot().state().equals("complete"));
-            try { task.contactReport().get(5, TimeUnit.SECONDS); throw new AssertionError("Old bridge report accepted"); }
-            catch (java.util.concurrent.ExecutionException expected) {
-                check(MotionServiceClient.errorMessage(expected).contains("Contact report unavailable"));
-            }
-            service.diagnostics = true;
-            var uri = task.contactReport().get(5, TimeUnit.SECONDS);
-            check(uri.getHost().equals("127.0.0.1"));
-            check(uri.getPort() == service.server.getAddress().getPort());
-            check(uri.getPath().equals("/jobs/" + task.snapshot().id() + "/contact-report"));
-            service.cancelled = true;
-            try { task.contactReport().get(5, TimeUnit.SECONDS); throw new AssertionError("Cancelled task report accepted"); }
-            catch (java.util.concurrent.ExecutionException expected) { checks++; }
         }
         try (Fixture service = new Fixture(motionPath)) {
             service.weights = false;

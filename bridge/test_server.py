@@ -66,7 +66,7 @@ class ServiceTests(unittest.TestCase):
         clip = json.loads(Path(result["motion_path"]).read_text())
         self.assertEqual(clip["native_conditions"]["snapshot_sha256"], native["snapshot_sha256"])
 
-    def test_continuation_report_reaches_existing_http_button(self):
+    def test_continuation_generation_completes_without_contact_reports(self):
         self.jobs.postprocess = False
         def generate_output(command, **kwargs):
             folder = Path(command[command.index('--output') + 1]).parent
@@ -89,13 +89,10 @@ class ServiceTests(unittest.TestCase):
                 if result['status'] in ('complete','failed'):break
                 time.sleep(.05)
         self.assertEqual(result['status'],'complete',result)
-        self.assertEqual(result['diagnostics_status'],'complete',result)
-        self.assertEqual(result['contact_summary']['transition']['frames'],3)
-        self.assertIn('transition_diagnostics',self.request('GET','/health')[1]['capabilities'])
-        connection=http.client.HTTPConnection(*self.server.server_address,timeout=5)
-        connection.request('GET',result['contact_report_url']);response=connection.getresponse()
-        self.assertEqual(response.status,200)
-        self.assertIn('续接过渡诊断',response.read().decode('utf-8'));connection.close()
+        self.assertNotIn('diagnostics_status',result)
+        self.assertNotIn('contact_report_url',result)
+        self.assertNotIn('contact_report',self.request('GET','/health')[1]['capabilities'])
+        self.assertEqual(self.request('GET',f'/jobs/{job["id"]}/contact-report')[0],404)
 
     def test_continuation_transition_http_validation_forwarding_and_deduplication(self):
         from test_continuation import edited_history
@@ -485,7 +482,7 @@ class ServiceTests(unittest.TestCase):
             return type('FixtureProcess', (), {'wait': lambda *a, **k: 0})()
         return launch
 
-    def test_root_correction_preserves_original_and_publishes_two_reports(self):
+    def test_root_correction_preserves_original_without_contact_reports(self):
         with patch('server.subprocess.Popen', side_effect=self.correction_fixture()):
             _, job = self.request('POST', '/jobs', {'prompt': 'root fixture, not AI', 'root_correction': True, 'max_root_offset': .5})
             result = self.wait_job(job['id'])
@@ -497,9 +494,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(b['root_correction']['settings']['max_offset_pixels'], .5)
         self.assertEqual(a['frames'][0], b['frames'][0])
         self.assertEqual(a['frames'][-1], b['frames'][-1])
-        self.assertTrue(final.with_suffix('.contacts.html').is_file())
-        self.assertTrue(original.with_suffix('.contacts.html').is_file())
-        self.assertEqual(result['diagnostics_status'], 'complete')
+        self.assertFalse(final.with_suffix('.contacts.html').exists())
+        self.assertFalse(original.with_suffix('.contacts.html').exists())
 
     def test_root_correction_missing_contacts_is_explicit_noop(self):
         with patch('server.subprocess.Popen', side_effect=self.correction_fixture(False)):
@@ -573,67 +569,6 @@ class ServiceTests(unittest.TestCase):
             self.assertTrue(result["retarget"]["rotations_used"])
             self.assertEqual(json.loads(Path(result["motion_path"]).read_text())["converter"], "star-orientation-v3")
         self.assertEqual(self.request("GET", "/health")[1]["retarget_mode"], "rotations")
-
-    def test_contact_report_http_and_input_preservation(self):
-        from test_rotation_retarget import fixture
-        p, r, _, _ = fixture()
-        def launch(command, **kwargs):
-            np.savez(Path(command[command.index("--output") + 1]), posed_joints=p,
-                     global_rot_mats=r, foot_contacts=np.ones((len(p), 6), bool))
-            return type("FixtureProcess", (), {"wait": lambda *a, **k: 0})()
-        with patch("server.subprocess.Popen", side_effect=launch):
-            _, job = self.request("POST", "/jobs", {"prompt": "contact fixture, not AI"})
-            result = self.wait_job(job["id"])
-        self.assertEqual(result["diagnostics_status"], "complete")
-        self.assertTrue(result["contact_summary"]["labels_available"])
-        self.assertFalse(result["contact_summary"]["motion_modified"])
-        connection = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        connection.request("GET", result["contact_report_url"])
-        response = connection.getresponse()
-        self.assertEqual(response.status, 200)
-        self.assertIn('text/html', response.getheader('Content-Type'))
-        self.assertIn('脚底接触诊断', response.read().decode('utf8'))
-        connection.close()
-        self.assertIn('Contact diagnostics', self.request('GET', f'/jobs/{job["id"]}/log')[1]['log'])
-        for invalid in ('missing', '../..', '%2e%2e'):
-            self.assertEqual(self.request('GET', f'/jobs/{invalid}/contact-report')[0], 404)
-
-    def test_diagnostic_failure_preserves_successful_motion(self):
-        fixture = test_bridge.BridgeTests(); fixture.setUp()
-        def launch(command, **kwargs):
-            np.savez(Path(command[command.index("--output") + 1]), posed_joints=fixture.points,
-                     foot_contacts=np.full((3, 6), .25))
-            return type("FixtureProcess", (), {"wait": lambda *a, **k: 0})()
-        with patch("server.subprocess.Popen", side_effect=launch):
-            _, job = self.request('POST', '/jobs', {'prompt': 'bad label fixture'})
-            result = self.wait_job(job['id'])
-        self.assertEqual(result['status'], 'complete')
-        self.assertEqual(result['diagnostics_status'], 'unavailable')
-        self.assertIn('binary', result['diagnostics_error'])
-        self.assertTrue(Path(result['motion_path']).is_file())
-        self.assertEqual(self.request('GET', f'/jobs/{job["id"]}/contact-report')[0], 404)
-
-    def test_cancel_during_diagnostics_does_not_publish_report(self):
-        entered, release = threading.Event(), threading.Event()
-        fixture = test_bridge.BridgeTests(); fixture.setUp()
-        def launch(command, **kwargs):
-            np.savez(Path(command[command.index("--output") + 1]), posed_joints=fixture.points)
-            return type("FixtureProcess", (), {"wait": lambda *a, **k: 0})()
-        def diagnostic(*args, **kwargs):
-            entered.set(); release.wait(5)
-            raise ValueError('test interrupted')
-        with patch('server.subprocess.Popen', side_effect=launch), patch('server.diagnose', side_effect=diagnostic):
-            try:
-                _, job = self.request('POST', '/jobs', {'prompt': 'cancel diagnostic fixture'})
-                self.assertTrue(entered.wait(2))
-                self.request('POST', f'/jobs/{job["id"]}/cancel')
-            finally:
-                release.set()
-            result = self.wait_job(job['id'])
-        self.assertEqual(result['status'], 'cancelled')
-        self.assertNotIn('contact_report_url', result)
-        self.assertNotIn('motion_path', result)
-
 
 if __name__ == "__main__":
     unittest.main()

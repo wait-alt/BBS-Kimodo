@@ -32,7 +32,7 @@ final class CandidateRegressionChecks {
 
         var strip=new KimodoTimelineModel.PromptStrip(100,120,"walk").withOptions(options).withMotion(KimodoStoredMotion.encode(clip),"old");
         String old=strip.motionJson(),hash="a".repeat(64),root="b".repeat(64),job="c".repeat(32);
-        var candidates=List.of(new CandidateBatch.Candidate("candidate-01",2147483647,KimodoStoredMotion.encode(clip),"","{\"labels_available\":false}"),
+        var candidates=List.of(new CandidateBatch.Candidate("candidate-01",2147483647,KimodoStoredMotion.encode(clip),""),
             new CandidateBatch.Candidate("candidate-02",0,"","sample failed"));
         var batch=new CandidateBatch(job,CandidateBatch.embeddedProfileHash(),hash,root,strip.id(),"film","actor",100,120,options,candidates,0);
         for(String field:List.of("selected","seed")) for(JsonElement invalid:List.of(new JsonPrimitive("0"),new JsonPrimitive(.5),new JsonPrimitive(4294967296L))) {
@@ -45,6 +45,8 @@ final class CandidateRegressionChecks {
         var wrongId=batch.json();wrongId.getAsJsonArray("candidates").get(1).getAsJsonObject().addProperty("id","candidate-03");rejects(() -> CandidateBatch.parse(wrongId));
         var wrongSeed=batch.json();wrongSeed.getAsJsonArray("candidates").get(1).getAsJsonObject().addProperty("seed",1);rejects(() -> CandidateBatch.parse(wrongSeed));
         var pending=strip.withPending(batch);
+        var legacyBatch=batch.json();legacyBatch.getAsJsonArray("candidates").get(0).getAsJsonObject().addProperty("diagnostics","retired field");
+        check(CandidateBatch.parse(legacyBatch).equals(batch),"Legacy candidate diagnostics are ignored");
         check(pending.motionJson().equals(old),"New batch never adopts motion");
         check(pending.withPending(batch.select(1)).motionJson().equals(old),"Selection never adopts motion");
         rejects(() -> pending.withPending(batch.select(1)).adoptCandidate());

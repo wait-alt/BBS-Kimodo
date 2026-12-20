@@ -126,8 +126,11 @@ public final class NewIKProductionProbe implements ClientModInitializer {
         check(configModule != null && configModule.categories.size() == 5, "independent native BBS settings registered");
         check(configModule.get("support", "homepage") instanceof KimodoSupport.Homepage,
             "support homepage registered in native settings");
-        check(mchorse.bbs_mod.settings.ui.UIValueMap.create(configModule.get("support", "homepage"), controls).size() == 3,
-            "support card widget factory registered in production");
+        var supportWidgets = mchorse.bbs_mod.settings.ui.UIValueMap.create(configModule.get("support", "homepage"), controls);
+        check(supportWidgets.stream().anyMatch(widget -> widget instanceof mchorse.bbs_mod.ui.framework.elements.utils.UIText text
+            && text.getText().get().equals(KimodoSupport.URL)), "support card shows the current homepage");
+        check(supportWidgets.stream().anyMatch(widget -> widget instanceof mchorse.bbs_mod.ui.framework.elements.buttons.UIButton button
+            && button.label.get().equals(KimodoText.text("support_latest"))), "support card links to the public sponsor list");
         check(configModule.get("generation", "native_pose_conditions") == KimodoSettings.nativePoseConditions
             && configModule.get("generation", "native_root_conditions") == KimodoSettings.nativeRootConditions,
             "pose/root condition switches registered independently");
